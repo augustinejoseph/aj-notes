@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3003",
+    "dev": "next dev --port 3000",
     "build": "next build --webpack && node scripts/offline-assets.mjs",
     "start": "next start --port 3003",
     "typecheck": "tsc --noEmit",

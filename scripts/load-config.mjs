@@ -30,7 +30,9 @@ export function loadConfig() {
       "APP_CONFIG must be an object of environment names and string values.",
     );
   }
-  Object.assign(process.env, config);
+  for (const [key, value] of Object.entries(config)) {
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
 }
 
 loadConfig();

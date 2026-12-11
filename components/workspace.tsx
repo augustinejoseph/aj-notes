@@ -16,9 +16,27 @@ const Editor = dynamic(() => import("./editor"), {
   ssr: false,
   loading: () => <p>Opening editor…</p>,
 });
+function NotesIcon() {
+  return (
+    <svg
+      width="40"
+      height="40"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M14 3H5v18h14V8zM14 3v5h5M8 12h8M8 16h6" />
+    </svg>
+  );
+}
 export default function Workspace() {
   const [ready, setReady] = useState(false),
     [login, setLogin] = useState(false),
+    [signingIn, setSigningIn] = useState(false),
     [rows, setRows] = useState<RecordRow[]>([]),
     [folder, setFolder] = useState("all"),
     [search, setSearch] = useState(""),
@@ -159,6 +177,14 @@ export default function Workspace() {
   }, [reload]);
   useEffect(() => {
     alive.current = true;
+    const authError = new URLSearchParams(window.location.search).get("error");
+    if (authError) {
+      setError(
+        authError === "AccessDenied"
+          ? "Access denied. Choose the Google account allowed by this server’s ALLOWED_EMAIL setting. Google must also verify the account’s email. If the setting changed, restart the server and try again."
+          : "Google sign-in failed. Please try again. If it continues, check the server’s authentication configuration.",
+      );
+    }
     const change = () => {
       void reload();
     };
@@ -346,19 +372,62 @@ export default function Workspace() {
         }),
     });
   }
+  async function loginWithGoogle() {
+    if (signingIn) return;
+    setSigningIn(true);
+    setError("");
+    try {
+      await signIn("google", { redirectTo: "/" });
+    } catch {
+      setError(
+        "Unable to connect to Google. Check your connection and try again.",
+      );
+    } finally {
+      setSigningIn(false);
+    }
+  }
   if (!ready)
     return (
-      <main className="login">
-        <div className="wordmark">AJ Notes</div>
-        <section>
-          {login && (
-            <button className="primary" onClick={() => void signIn("google")}>
-              Continue with Google →
+      <main className="login" aria-busy={!login}>
+        {login ? (
+          <>
+            <div className="login-apps">
+              <AppLauncher
+                currentApp="notes"
+                registryUrl={
+                  process.env.NEXT_PUBLIC_AJ_REGISTRY_URL || undefined
+                }
+                allowLocalhost={
+                  process.env.NODE_ENV === "development" &&
+                  process.env.NEXT_PUBLIC_AJ_LOCAL_DEVELOPMENT === "true"
+                }
+              />
+            </div>
+            <div className="wordmark">
+              <NotesIcon /> AJ Notes
+            </div>
+            <h1>Welcome to AJ Notes</h1>
+            <button
+              className="primary"
+              onClick={() => void loginWithGoogle()}
+              disabled={signingIn}
+              aria-busy={signingIn}
+            >
+              {signingIn && (
+                <span className="login-spinner" aria-hidden="true" />
+              )}
+              {signingIn ? "Connecting to Google…" : "Continue with Google"}
             </button>
-          )}
-          <p role="status">{status}</p>
-          {error && <p role="alert">{error}</p>}
-        </section>
+          </>
+        ) : (
+          <NotesIcon />
+        )}
+        <p role="status">{status}</p>
+        {error && (
+          <p className="login-error" role="alert">
+            {error}
+          </p>
+        )}
       </main>
     );
   return (
@@ -633,7 +702,16 @@ export default function Workspace() {
         {error && (
           <div className="notice" role="alert">
             {error}{" "}
-            <button onClick={() => void signIn("google")}>Sign in</button>
+            <button
+              onClick={() => void loginWithGoogle()}
+              disabled={signingIn}
+              aria-busy={signingIn}
+            >
+              {signingIn && (
+                <span className="login-spinner" aria-hidden="true" />
+              )}
+              {signingIn ? "Connecting to Google…" : "Sign in"}
+            </button>
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               ×
             </button>

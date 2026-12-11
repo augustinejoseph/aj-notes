@@ -8,6 +8,7 @@ export const ownerId = (email: string) =>
   createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [Google],
+  pages: { signIn: "/", error: "/" },
   session: { strategy: "jwt" },
   cookies: {
     sessionToken: {

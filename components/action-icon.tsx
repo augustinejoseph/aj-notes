@@ -1,4 +1,20 @@
-export function ActionIcon({ name }: { name: "settings" | "logout" | "sync" }) {
+export function ActionIcon({
+  name,
+}: {
+  name:
+    | "settings"
+    | "logout"
+    | "sync"
+    | "folder"
+    | "expense"
+    | "back"
+    | "undo"
+    | "redo"
+    | "checklist"
+    | "bullets"
+    | "numbers"
+    | "align";
+}) {
   return (
     <svg
       width="20"
@@ -11,7 +27,38 @@ export function ActionIcon({ name }: { name: "settings" | "logout" | "sync" }) {
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {name === "settings" ? (
+      {name === "back" ? (
+        <path d="m12 5-7 7 7 7M5 12h15" />
+      ) : name === "undo" ? (
+        <path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 0 12" />
+      ) : name === "redo" ? (
+        <path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12" />
+      ) : name === "checklist" ? (
+        <>
+          <rect x="3" y="5" width="7" height="7" rx="1" />
+          <path d="m4.5 8.5 1.5 1.5 2.5-3M14 7h7M14 11h7M3 17h18" />
+        </>
+      ) : name === "bullets" ? (
+        <>
+          <path d="M9 6h12M9 12h12M9 18h12" />
+          <circle cx="4" cy="6" r="1" />
+          <circle cx="4" cy="12" r="1" />
+          <circle cx="4" cy="18" r="1" />
+        </>
+      ) : name === "numbers" ? (
+        <>
+          <path d="M10 6h11M10 12h11M10 18h11M3 3h1v6M3 9h3M3 14a2 2 0 1 1 3 2l-3 4h4" />
+        </>
+      ) : name === "align" ? (
+        <path d="M3 5h18M3 10h12M3 15h18M3 20h12" />
+      ) : name === "folder" ? (
+        <path d="M3 7V5h6l2 2h10v13H3Z" />
+      ) : name === "expense" ? (
+        <>
+          <rect x="5" y="3" width="14" height="18" rx="2" />
+          <path d="M9 7h6M9 12h6M9 16h3" />
+        </>
+      ) : name === "settings" ? (
         <>
           <path d="m9 3-.6 2.1-1.8 1L4.5 6l-2 3.5 1.5 1.6v1.8L2.5 14.5l2 3.5 2.1-.1 1.8 1L9 21h4l.6-2.1 1.8-1 2.1.1 2-3.5-1.5-1.6v-1.8l1.5-1.6-2-3.5-2.1.1-1.8-1L13 3Z" />
           <circle cx="11" cy="12" r="3" />
@@ -22,8 +69,8 @@ export function ActionIcon({ name }: { name: "settings" | "logout" | "sync" }) {
         </>
       ) : (
         <>
-          <path d="M20 7v5h-5M4 17v-5h5" />
-          <path d="M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17" />
+          <path d="M21 3v6h-6M3 21v-6h6" />
+          <path d="M5.5 7a7.5 7.5 0 0 1 12.4-1.5L21 9M3 15l3.1 3.5A7.5 7.5 0 0 0 18.5 17" />
         </>
       )}
     </svg>

@@ -1,6 +1,6 @@
 # AJ Notes
 
-Private, offline-capable notes for AJ Series. Next.js / React / BlockNote / Auth.js / Drizzle / PostgreSQL. A separate application and database; Journal and Health data are not shared.
+Private, offline-capable notes and personal money tracking for AJ Series. Next.js / React / BlockNote / Auth.js / Drizzle / PostgreSQL. A separate application and database; Journal and Health data are not shared.
 
 ## Development
 
@@ -51,4 +51,18 @@ The lockfile overrides transitive UUID and KaTeX packages to patched versions wh
 
 `npm test`, `npm run typecheck`, `npm run build`. See `VALIDATION.md` for device, integration, and offline acceptance checks. No Markdown import/export is included.
 
+The hamburger menu opens Notes, Expenses, Settings, and sign-out on every screen size. Notes combines folders and the note list in one panel; on mobile, use All notes to return from the editor.
+
 Folder management uses custom dialogs for naming folders and notes. Expand a folder to see its notes. Drag notes from the list or an expanded folder onto another folder or Unfiled; use a note’s Add to folder button or the editor’s folder selector when preferred. Deleting a folder keeps its notes in Unfiled by default. Select “Also delete notes in this folder and their summaries” in the confirmation dialog to remove its contents too. These choices work offline and sync when reconnected.
+
+## Expenses
+
+Expenses tracks money owed to you and money you owe in INR. Creating an entry records an initial transfer that has already happened. Select a saved person or add one, enter the amount and reason, and optionally set a due date. Transaction dates default to the device’s local date. Summary cards show outstanding and overdue amounts in each direction; person balances stay separate instead of offsetting debts.
+
+Record partial repayments until an entry is Repaid, then close it manually. Corrections, repayment voids, entry voids, and closure remain in its event history. Voiding a repayment or increasing the amount reopens a closed entry if money becomes outstanding. Voided entries are excluded from totals; Closed and Voided entries remain available through the status filter.
+
+People, initial expenses, and expense events are immutable owner-scoped records. Money uses integer paise. Each event references its predecessor, and server transactions serialize per owner. A stale event is rejected rather than overwriting financial history. Rejected changes stay on the originating device under Changes needing review, are excluded from totals, and can be inspected before recording a corrected change. Dismissing a notice retains its local proposal until sign-out clears device data. Review unresolved changes before signing out.
+
+Apply `npm run db:migrate` before starting this version against an existing database. The ordered migration runner preserves the initial migration checksum and adds the expense tables through `0001_expenses.sql`. No existing notes are rewritten.
+
+Expense browser acceptance checks: with the production preview running, use Node 24 and run `node scripts/expenses-browser-check.cjs`. It accepts the same `PLAYWRIGHT_MODULE` and `NOTES_PREVIEW_URL` settings as the Notes browser suite. Tests use browser-only API fixtures, not real account or payment data.

@@ -33,7 +33,7 @@ async function handle(
   try {
     const { path } = await params;
     if (path[0] === "identity" && req.method === "GET")
-      return Response.json({ owner, email });
+      return Response.json({ owner, email, name: session?.user?.name || null });
     if (path[0] === "sync" && req.method === "GET") {
       const cursor = z.coerce
         .number()

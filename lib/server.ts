@@ -1,3 +1,10 @@
+import {
+  appendEvent,
+  expenseStates,
+  expenseSchema,
+  personSchema,
+  eventSchema,
+} from "./expenses";
 import { createHash, randomUUID } from "node:crypto";
 import type { TransactionSql } from "postgres";
 import { sql } from "./db";
@@ -51,6 +58,66 @@ export async function mutate(owner: string, m: Mutation) {
     if (receipt)
       return receipt.result as { rows: RecordRow[]; conflict: boolean };
     const current = await read(tx, owner, m.kind, m.entityId);
+    if (["people", "expenses", "expense_events"].includes(m.kind)) {
+      let rejection = "";
+      try {
+        if (current || m.deleted || m.baseRevision !== 0)
+          throw new Error(
+            "Financial history is immutable. Add a correction event instead.",
+          );
+        if (m.kind === "people") {
+          const person = personSchema.parse(m.data);
+          const duplicate =
+            await tx`SELECT id FROM people WHERE owner=${owner} AND lower(btrim(data->>'name'))=lower(${person.name})`;
+          if (duplicate.length)
+            throw new Error(
+              "This person already exists. Sync and select the saved person.",
+            );
+          m.data = person;
+        } else if (m.kind === "expenses") {
+          const details = expenseSchema.parse(m.data);
+          if (!(await read(tx, owner, "people", details.personId)))
+            throw new Error("Select a saved person belonging to this account");
+          m.data = details;
+        } else {
+          const event = eventSchema.parse(m.data);
+          const entry = await read(tx, owner, "expenses", event.entryId);
+          if (!entry)
+            throw new Error("The expense has not synced yet or is unavailable");
+          const history =
+            await tx`SELECT * FROM expense_events WHERE owner=${owner} AND data->>'entryId'=${event.entryId}`;
+          const state = expenseStates([
+            entry,
+            ...history.map((r) => shape("expense_events", r)),
+          ])[0];
+          appendEvent(state, m.entityId, event);
+          if (
+            event.action.type === "edit" &&
+            !(await read(tx, owner, "people", event.action.details.personId))
+          )
+            throw new Error("Select a saved person belonging to this account");
+          m.data = event;
+        }
+      } catch (error) {
+        rejection =
+          error instanceof Error ? error.message : "Invalid expense change";
+      }
+      const row: RecordRow = {
+        id: m.entityId,
+        kind: m.kind,
+        revision: 1,
+        deleted: false,
+        data: m.data,
+      };
+      if (!rejection) await write(tx, owner, row);
+      const result = {
+        rows: rejection ? [] : [row],
+        conflict: false,
+        ...(rejection ? { rejected: rejection } : {}),
+      };
+      await tx`INSERT INTO receipts(id,owner,result) VALUES (${m.id},${owner},${tx.json(result as never)})`;
+      return result;
+    }
     let recoveredNote: RecordRow | undefined;
     if (m.kind === "folders" && !m.deleted) m.data = { title: m.data.title };
     if (m.kind === "settings" && !m.deleted)

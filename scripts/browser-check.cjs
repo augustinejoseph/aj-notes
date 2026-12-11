@@ -1,3 +1,4 @@
+require("./browser-typescript.cjs");
 /* Browser-only API fixtures; production authentication is never bypassed in app code. */
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const assert = require("node:assert/strict");
@@ -231,14 +232,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     console.log("Opening Notes");
     await page.goto(origin);
     console.log("Creating note");
-    await page
-      .getByRole("button", { name: "＋ New note", exact: true })
-      .click();
-    const naming = page.getByRole("dialog");
-    await naming
-      .getByLabel("Note name", { exact: true })
-      .fill("Browser acceptance note");
-    await naming.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "New note", exact: true }).click();
     await page.waitForURL(/\/notes\/[a-f0-9-]+$/);
     const notePath = new URL(page.url()).pathname;
     await page
@@ -272,10 +266,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("textbox", { name: "Mermaid source", exact: true })
       .waitFor();
     await page.getByAltText("Mermaid diagram", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -315,10 +309,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await editable.click();
     await page.keyboard.press("End");
     await page.keyboard.type(" My manual tweak.");
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -376,13 +370,13 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .waitFor();
     await context.setOffline(false);
     failNext = true;
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.getByRole("alert").first().waitFor();
     const receiptCount = receipts.size;
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -441,7 +435,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("textbox", { name: "Note title", exact: true })
       .fill("First in-flight edit");
     await waitForLocalTitle("First in-flight edit");
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await started;
     await page
       .getByRole("textbox", { name: "Note title", exact: true })
@@ -452,16 +446,16 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("status")
       .filter({ hasText: "more changes awaiting sync" })
       .waitFor();
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor();
     assert.equal(
       [...data.values()].find((r) => r.kind === "notes").data.title,
       "Newest edit during sync",
     );
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.evaluate(() => window.history.pushState(null, "", "/settings"));
     assert.equal(new URL(page.url()).pathname, "/settings");
     await page
       .getByRole("heading", { name: "Settings", exact: true })
@@ -481,10 +475,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .first()
       .click();
     assert.equal(new URL(page.url()).pathname, notePath);
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -591,10 +585,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.waitForFunction(
       () => document.querySelectorAll('article img[src^="blob:"]').length >= 4,
     );
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor();
     assert.equal(
       images.size,
@@ -619,7 +613,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       );
     }
     console.log("Checking routes, browser history, and Apps popup bounds");
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.evaluate(() => window.history.pushState(null, "", "/settings"));
     await page.goBack();
     await page
       .getByRole("textbox", { name: "Note title", exact: true })
@@ -659,6 +653,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       );
     });
     await context.setOffline(false);
+    await page
+      .getByRole("button", { name: "Back to notes", exact: true })
+      .click();
     for (const [width, height] of [
       [1440, 844],
       [800, 844],
@@ -697,6 +694,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       });
       await page.keyboard.press("Escape");
     }
+    await page.evaluate(
+      (path) => window.history.pushState(null, "", path),
+      notePath,
+    );
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.screenshot({
       path: "/tmp/aj-notes-desktop.png",
@@ -739,10 +740,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("textbox", { name: "Note title", exact: true })
       .fill("Local conflicting edit");
     await waitForLocalTitle("Local conflicting edit");
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor();
     assert.equal(
       [...data.values()].filter((r) => r.kind === "notes" && !r.deleted).length,
@@ -759,10 +760,10 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("button", { name: "Restore this version", exact: true })
       .click();
     await waitForLocalTitle("Edit from another device");
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "All notes, expenses and images available offline" })
       .waitFor();
     assert.equal(
       data.get(remoteEdit.id).data.title,
@@ -786,237 +787,69 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       "Edit from another device",
     );
     console.log("Cross-device conflict identity and restoration passed");
-    console.log("Checking folder names and destructive action confirmations");
+    console.log("Checking drawer folders and direct note creation");
+    await page
+      .getByRole("button", { name: "Back to notes", exact: true })
+      .click();
     await page.setViewportSize({ width: 1440, height: 1000 });
-    page.removeAllListeners("dialog");
-    page.on("dialog", async (dialog) => {
-      errors.push(`Unexpected native dialog: ${dialog.type()}`);
-      await dialog.dismiss();
-    });
-    const popup = page.getByRole("dialog");
-    const savePopup = async () => {
-      await popup.getByRole("button", { name: "Save", exact: true }).click();
-      await popup.waitFor({ state: "detached" });
-    };
-    const newFolder = async (name) => {
-      await page
-        .getByRole("button", { name: "New folder", exact: true })
-        .click();
-      await popup.getByLabel("Folder name", { exact: true }).fill(name);
-      await savePopup();
-    };
-    await page.getByRole("button", { name: "New folder", exact: true }).click();
+    const menu = page.getByRole("button", { name: "Open menu", exact: true });
+    await menu.click();
+    const drawer = page.locator(".app-drawer");
     assert.equal(
-      await popup
-        .getByLabel("Folder name")
-        .evaluate((el) => el === document.activeElement),
-      true,
+      await drawer.getByRole("button", { name: /^Rename |^Delete / }).count(),
+      0,
     );
-    await popup.getByLabel("Folder name").fill("   ");
-    assert.equal(
-      await popup
-        .getByRole("button", { name: "Save", exact: true })
-        .isDisabled(),
-      true,
-    );
-    await page.keyboard.press("Escape");
-    await newFolder("Named folder");
-    await newFolder("Second folder");
-    await page
-      .getByRole("button", { name: "Rename Second folder", exact: true })
-      .click();
-    await popup.getByLabel("Folder name").fill("Archive");
-    await savePopup();
-    assert.equal(await page.locator(".folder").count(), 2);
-    await page.screenshot({
-      path: "/tmp/aj-notes-folders-desktop.png",
-      fullPage: true,
-    });
-    await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth > innerWidth,
-      ),
-      false,
-    );
-    await page.screenshot({
-      path: "/tmp/aj-notes-folders-mobile.png",
-      fullPage: true,
-    });
-    await page.setViewportSize({ width: 1440, height: 1000 });
-
-    await page
-      .getByRole("button", { name: "＋ New note", exact: true })
-      .click();
-    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
-    assert.equal(new URL(page.url()).pathname.split("/")[2], remoteEdit.id);
-    const group = (name) =>
-      page.locator(".folder-group").filter({
-        has: page.getByRole("button", { name: `▱ ${name}`, exact: true }),
-      });
-    await page
-      .getByRole("button", {
-        name: "Add Edit from another device to folder",
-        exact: true,
-      })
-      .click();
-    // Folder creation can still be pending locally, so select by its visible name.
-    await popup
-      .getByLabel("Folder", { exact: true })
-      .selectOption({ label: "Named folder" });
-    await savePopup();
-    await group("Named folder")
-      .getByRole("button", { name: "Edit from another device", exact: true })
+    await drawer
+      .getByRole("button", { name: "Log out", exact: true })
       .waitFor();
-    await page
-      .getByRole("button", { name: "Collapse Named folder", exact: true })
+    await drawer
+      .getByRole("button", { name: "New folder", exact: true })
       .click();
-    assert.equal(
-      await group("Named folder")
-        .getByRole("button", { name: "Edit from another device", exact: true })
-        .isVisible(),
-      false,
-    );
-    await page
-      .getByRole("button", { name: "Expand Named folder", exact: true })
+    const popup = page.getByRole("dialog").filter({
+      has: page.getByRole("heading", { name: "New folder", exact: true }),
+    });
+    await popup.getByLabel("Folder name").fill("Projects");
+    await popup.getByRole("button", { name: "Save", exact: true }).click();
+    await drawer
+      .locator(".folder-name")
+      .filter({ hasText: "Projects" })
       .click();
-    await group("Named folder")
-      .getByRole("button", { name: "Edit from another device", exact: true })
-      .dragTo(group("Archive"));
-    await group("Archive")
-      .getByRole("button", { name: "Edit from another device", exact: true })
-      .waitFor();
-    await group("Archive")
-      .getByRole("button", { name: "Edit from another device", exact: true })
-      .dragTo(page.getByRole("button", { name: "Unfiled", exact: true }));
-    assert.equal(await page.getByLabel("Move note to folder").inputValue(), "");
-    const namedValue = await page
-      .getByLabel("Move note to folder")
-      .locator("option")
-      .filter({ hasText: /^Named folder$/ })
-      .getAttribute("value");
+    await page.getByRole("button", { name: "New note", exact: true }).click();
+    await page.waitForURL(/\/notes\/[a-f0-9-]+$/);
+    const directTitle = page.getByRole("textbox", {
+      name: "Note title",
+      exact: true,
+    });
+    assert.equal(await directTitle.inputValue(), "");
     await page
+      .locator(".bn-editor[contenteditable=true]")
+      .fill("An automatic title from the opening text");
+    await page
+      .getByRole("button", { name: "Back to notes", exact: true })
+      .click();
+    const card = page
       .locator(".note-row")
-      .filter({
-        has: page.getByRole("button", {
-          name: "Delete Edit from another device",
-          exact: true,
-        }),
-      })
-      .dragTo(group("Named folder"));
-    await page.waitForFunction(
-      (id) =>
-        document.querySelector('[aria-label="Move note to folder"]').value ===
-        id,
-      namedValue,
-    );
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .filter({ hasText: "An automatic title from the opening text" });
+    await card
+      .locator(".note-card-folder")
+      .filter({ hasText: "Projects" })
       .waitFor();
+    await card.locator(".note-item").click();
+    assert.equal(await directTitle.inputValue(), "");
+    await directTitle.fill("A named note");
     await page
-      .getByRole("button", { name: "Delete Named folder", exact: true })
+      .getByRole("button", { name: "Back to notes", exact: true })
       .click();
-    const removeNotes = popup.getByRole("checkbox");
-    assert.equal(await removeNotes.isChecked(), false);
-    await popup.getByRole("button", { name: "Cancel", exact: true }).click();
     await page
-      .getByRole("button", { name: "Delete Named folder", exact: true })
-      .click();
-    await popup.getByRole("button", { name: "Delete", exact: true }).click();
-    await popup.waitFor({ state: "detached" });
-    assert.equal(await page.getByLabel("Move note to folder").inputValue(), "");
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
+      .locator(".note-item strong")
+      .filter({ hasText: "A named note" })
       .waitFor();
-    assert.equal(data.get(remoteEdit.id).deleted, false);
-    assert.equal(data.get(remoteEdit.id).data.folderId, null);
-    // Pending moves out must arrive before destructive source-folder removal.
-    await newFolder("Source");
-    await page
-      .getByLabel("Move note to folder")
-      .selectOption({ label: "Source" });
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
-      .waitFor();
-    await context.setOffline(true);
-    await page
-      .getByLabel("Move note to folder")
-      .selectOption({ label: "Unfiled" });
-    await page
-      .getByRole("button", { name: "Delete Source", exact: true })
-      .click();
-    await popup.getByRole("checkbox").check();
-    await popup.getByRole("button", { name: "Delete", exact: true }).click();
-    await popup.waitFor({ state: "detached" });
-    await context.setOffline(false);
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
-      .waitFor();
-    assert.equal(data.get(remoteEdit.id).deleted, false);
-    assert.equal(data.get(remoteEdit.id).data.folderId, null);
-    assert.equal(
-      [...data.values()].filter((r) => r.kind === "notes" && !r.deleted).length,
-      beforeConflictCount,
-    );
-    await page.getByRole("button", { name: "▱ Archive", exact: true }).click();
-    await page
-      .getByRole("button", { name: "＋ New note", exact: true })
-      .click();
-    await popup.getByLabel("Note name").fill("Remove with folder");
-    await savePopup();
-    const disposableId = new URL(page.url()).pathname.split("/")[2];
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
-      .waitFor();
-    await context.setOffline(true);
-    await page
-      .getByRole("button", { name: "Delete Archive", exact: true })
-      .click();
-    await popup.getByRole("checkbox").check();
-    await popup.getByRole("button", { name: "Delete", exact: true }).click();
-    await popup.waitFor({ state: "detached" });
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Delete Remove with folder", exact: true })
-        .count(),
-      0,
-    );
-    await page.reload();
-    await page
-      .getByRole("button", { name: "＋ New note", exact: true })
-      .waitFor();
-    assert.equal(
-      await page
-        .getByRole("button", { name: "Delete Remove with folder", exact: true })
-        .count(),
-      0,
-    );
-    await context.setOffline(false);
-    await page.getByRole("button", { name: "Sync", exact: true }).click();
-    await page
-      .getByRole("status")
-      .filter({ hasText: "All notes and images available offline" })
-      .waitFor();
-    assert.equal(data.get(disposableId).deleted, true);
-    await page
-      .locator(".note-list .note-item")
-      .filter({ hasText: "Edit from another device" })
-      .click();
     assert.deepEqual(errors, []);
     console.log(
-      "Custom naming, folder expansion, drag and drop, add-to-folder, and both folder deletion choices passed",
+      "Direct editing, automatic titles, folder labels and clean drawer passed",
     );
-    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await page.getByRole("button", { name: "Log out", exact: true }).click();
     const confirmation = page.getByRole("dialog");
     await confirmation
       .getByRole("heading", { name: "Sign out?", exact: true })

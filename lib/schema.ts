@@ -30,6 +30,9 @@ export const folders = pgTable("folders", fields());
 export const notes = pgTable("notes", fields());
 export const summaries = pgTable("summaries", fields());
 export const settings = pgTable("settings", fields());
+export const people = pgTable("people", fields());
+export const expenses = pgTable("expenses", fields());
+export const expenseEvents = pgTable("expense_events", fields());
 export const images = pgTable("images", {
   id: uuid().primaryKey(),
   owner: text()

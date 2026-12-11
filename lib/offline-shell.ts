@@ -12,7 +12,7 @@ export async function prepareOfflineShell() {
     signal: AbortSignal.timeout(15000),
   }).catch(() => cache.match("/offline-assets.json"));
   let assets: string[];
-  if (manifest?.ok) {
+  if (process.env.NODE_ENV !== "development" && manifest?.ok) {
     assets = (await manifest.clone().json()).assets;
   } else {
     // Development-only fallback; production build always emits the complete manifest.
@@ -32,7 +32,10 @@ export async function prepareOfflineShell() {
         const response = await fetch(url, {
           signal: AbortSignal.timeout(15000),
         });
-        if (!response.ok) throw new Error("Offline editor download failed");
+        if (!response.ok)
+          throw new Error(
+            `Offline asset unavailable (${response.status}): ${new URL(url, location.origin).pathname}`,
+          );
         await cache.put(url, response);
       }
     }),

@@ -1,7 +1,12 @@
 "use client";
+import { hapticFeedback } from "@/lib/haptics";
+import { Dropdown } from "./dropdown";
 import { useEffect, useState, useRef, useCallback } from "react";
 import dynamic from "next/dynamic";
+import { MantineProvider, Popover } from "@mantine/core";
 import { usePathname } from "next/navigation";
+import Expenses from "./expenses";
+import { Modal } from "./modal";
 import { ActionIcon } from "./action-icon";
 import { InputDialog } from "./input-dialog";
 import type { ComponentProps, DragEvent } from "react";
@@ -11,7 +16,13 @@ import { AppLauncher } from "@ajoseph/app-launcher";
 import * as local from "@/lib/local";
 import { TrashIcon } from "./trash-icon";
 import { prepareOfflineShell } from "@/lib/offline-shell";
-import { defaults, plainText, type RecordRow, type Data } from "@/lib/model";
+import {
+  defaults,
+  plainText,
+  noteTitle,
+  type RecordRow,
+  type Data,
+} from "@/lib/model";
 const Editor = dynamic(() => import("./editor"), {
   ssr: false,
   loading: () => <p>Opening editor…</p>,
@@ -46,9 +57,32 @@ export default function Workspace() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [count, setCount] = useState(0);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [folderMenu, setFolderMenu] = useState(false);
+  const [account, setAccount] = useState<{ name?: string; email?: string }>({});
+  useEffect(() => {
+    function feedback(event: MouseEvent) {
+      if (!(event.target instanceof Element)) return;
+      const control = event.target.closest(
+        'button, a[href], [role="option"], input[type="checkbox"], [role="combobox"]',
+      );
+      if (control && !control.matches(':disabled, [aria-disabled="true"]'))
+        hapticFeedback();
+    }
+    document.addEventListener("click", feedback, { capture: true });
+    return () =>
+      document.removeEventListener("click", feedback, { capture: true });
+  }, []);
   const pathname = usePathname();
   const active = pathname.startsWith("/notes/") ? pathname.split("/")[2] : null;
   const showSettings = pathname === "/settings";
+  const showExpenses = pathname === "/expenses";
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    setMenuOpen(false);
+    setFolderMenu(false);
+  }, [pathname]);
   const lastNote = useRef<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
     title: string;
@@ -117,6 +151,7 @@ export default function Workspace() {
     });
   }
   function navigate(path: string) {
+    setMenuOpen(false);
     window.history.pushState(null, "", path);
   }
   function setActive(id: string | null) {
@@ -147,20 +182,31 @@ export default function Workspace() {
   const doSync = useCallback(async () => {
     if (syncing.current) return;
     syncing.current = true;
+    setIsSyncing(true);
     setStatus("Syncing…");
     try {
       await writes.current;
-      if (!shellReady.current) {
-        await prepareOfflineShell();
-        shellReady.current = true;
-      }
       await local.sync(setStatus);
+      if (!shellReady.current) {
+        try {
+          await prepareOfflineShell();
+          shellReady.current = true;
+        } catch {
+          // Asset preparation must not prevent records from syncing.
+          shellReady.current = false;
+        }
+      }
+      const reviewCount = (await local.records()).filter(
+        (r) => r.data.syncError && !r.data.rejectionDismissed,
+      ).length;
       setStatus(
-        (await local.pending()) > 0
-          ? "Saved locally · more changes awaiting sync"
-          : shellReady.current
-            ? "All notes and images available offline"
-            : "Notes synced · preparing offline editor…",
+        reviewCount
+          ? `Synced · ${reviewCount} expense changes need review`
+          : (await local.pending()) > 0
+            ? "Saved locally · more changes awaiting sync"
+            : shellReady.current
+              ? "All notes, expenses and images available offline"
+              : "Data synced · offline download incomplete; use Sync to retry",
       );
       setError("");
     } catch (e) {
@@ -172,6 +218,7 @@ export default function Workspace() {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       syncing.current = false;
+      setIsSyncing(false);
       await reload();
     }
   }, [reload]);
@@ -204,8 +251,11 @@ export default function Workspace() {
             cache: "no-store",
             signal: AbortSignal.timeout(10000),
           });
-          if (res.ok) owner = (await res.json()).owner;
-          else if (res.status === 401) {
+          if (res.ok) {
+            const identity = await res.json();
+            owner = identity.owner;
+            setAccount({ name: identity.name, email: identity.email });
+          } else if (res.status === 401) {
             setLogin(true);
             setStatus("Sign in to open your notes");
             return;
@@ -308,17 +358,15 @@ export default function Workspace() {
       setError(e instanceof Error ? e.message : String(e));
     }
   }
-  function createNote() {
+  async function createNote() {
+    if (creatingNote) return;
+    setCreatingNote(true);
     const folderId = folder === "all" || folder === "unfiled" ? null : folder;
-    setInputDialog({
-      title: "New note",
-      label: "Note name",
-      maxLength: 500,
-      action: async (title) => {
-        await writes.current;
+    try {
+      await run(async () => {
         const id = crypto.randomUUID();
         await local.save("notes", id, {
-          title,
+          title: "",
           folderId,
           document: [],
           schemaVersion: 1,
@@ -330,8 +378,10 @@ export default function Workspace() {
         setTab("original");
         setHistory(null);
         if (folderId) setExpanded((old) => new Set([...old, folderId]));
-      },
-    });
+      });
+    } finally {
+      setCreatingNote(false);
+    }
   }
   async function summarize() {
     if (!note) return;
@@ -347,7 +397,7 @@ export default function Workspace() {
   function deleteNote(row: RecordRow) {
     setConfirmation({
       title: "Delete note?",
-      message: `“${row.data.title || "Untitled"}” and all its summaries will be deleted.`,
+      message: `“${noteTitle(row.data)}” and all its summaries will be deleted.`,
       label: "Delete",
       action: () => {
         edit(row, latest.current.get(row.id) || row.data, true);
@@ -361,9 +411,11 @@ export default function Workspace() {
   function logout() {
     setConfirmation({
       title: "Sign out?",
-      message: count
-        ? "Unsynced changes will be removed from this device."
-        : "This device’s local copy will be removed.",
+      message:
+        count ||
+        rows.some((r) => r.data.syncError && !r.data.rejectionDismissed)
+          ? "Unsynced changes and expense changes needing review will be removed from this device."
+          : "This device’s local copy will be removed.",
       label: "Sign out",
       action: () =>
         run(async () => {
@@ -431,293 +483,348 @@ export default function Workspace() {
       </main>
     );
   return (
-    <div className="shell">
-      <header className="workspace-header">
-        <a
-          className="header-brand"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            setActive(null);
-          }}
-        >
-          Notes
-        </a>
-        <div
-          className="workspace-tools"
-          role="group"
-          aria-label="Workspace actions"
-        >
-          <button
-            aria-label="Sync"
-            title={count ? `Sync (${count} pending)` : "Sync"}
-            onClick={() => void doSync()}
-            disabled={busy}
-          >
-            <ActionIcon name="sync" />
-          </button>
-          <button
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => navigate("/settings")}
-          >
-            <ActionIcon name="settings" />
-          </button>
-          <button
-            aria-label="Sign out"
-            title="Sign out"
-            onClick={() => void logout()}
-          >
-            <ActionIcon name="logout" />
-          </button>
-          <AppLauncher
-            currentApp="notes"
-            iconOnly
-            registryUrl={process.env.NEXT_PUBLIC_AJ_REGISTRY_URL || undefined}
-            allowLocalhost={
-              process.env.NODE_ENV === "development" &&
-              process.env.NEXT_PUBLIC_AJ_LOCAL_DEVELOPMENT === "true"
-            }
-          />
-        </div>
-      </header>
-      <aside className="sidebar">
-        <button className="primary" onClick={() => void createNote()}>
-          ＋ New note
-        </button>
-        <label className="search">
-          <input
-            aria-label="Search notes"
-            placeholder="Search notes"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <nav aria-label="Folders">
-          <button
-            className={folder === "all" ? "selected" : ""}
-            onClick={() => setFolder("all")}
-          >
-            All notes <span>{notes.length}</span>
-          </button>
-          <button
-            className={`${folder === "unfiled" ? "selected" : ""} ${dropTarget === "unfiled" ? "drop-target" : ""}`}
-            {...dropProps("unfiled")}
-            onClick={() => setFolder("unfiled")}
-          >
-            Unfiled
-          </button>
-          <div className="section-label">
-            FOLDERS{" "}
+    <div
+      className={`shell tidy-shell ${showExpenses || showSettings ? "single-section" : ""} ${active ? "has-active-note" : ""}`}
+    >
+      {!active && (
+        <>
+          <header className="workspace-header">
             <button
-              aria-label="New folder"
-              onClick={() =>
-                setInputDialog({
-                  title: "New folder",
-                  label: "Folder name",
-                  maxLength: 200,
-                  action: async (title) => {
-                    await writes.current;
-                    const id = crypto.randomUUID();
-                    await local.save("folders", id, { title });
-                    await reload();
-                    setStatus("Saved on this device · awaiting sync");
-                    setExpanded((old) => new Set([...old, id]));
-                  },
-                })
-              }
+              aria-label="Open menu"
+              aria-expanded={menuOpen}
+              aria-haspopup="dialog"
+              onClick={() => setMenuOpen(true)}
             >
-              ＋
+              ☰
             </button>
-          </div>
-          {folders.map((f) => (
-            <div
-              className={`folder-group ${dropTarget === f.id ? "drop-target" : ""}`}
-              key={f.id}
-              {...dropProps(f.id)}
+            <a
+              className="header-brand"
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                setActive(null);
+              }}
             >
-              <div className="folder">
-                <button
-                  className="folder-toggle"
-                  aria-label={`${expanded.has(f.id) ? "Collapse" : "Expand"} ${f.data.title}`}
-                  aria-expanded={expanded.has(f.id)}
-                  aria-controls={`folder-${f.id}`}
-                  onClick={() =>
-                    setExpanded((old) => {
-                      const next = new Set(old);
-                      if (next.has(f.id)) next.delete(f.id);
-                      else next.add(f.id);
-                      return next;
-                    })
-                  }
-                >
-                  {expanded.has(f.id) ? "▾" : "▸"}
-                </button>
-                <button
-                  className={`folder-name ${folder === f.id ? "selected" : ""}`}
-                  onClick={() => setFolder(f.id)}
-                >
-                  ▱ {f.data.title}
-                </button>
-                <button
-                  aria-label={`Rename ${f.data.title}`}
-                  onClick={() =>
-                    setInputDialog({
-                      title: "Rename folder",
-                      label: "Folder name",
-                      initialValue: f.data.title,
-                      maxLength: 200,
-                      action: async (title) => {
-                        edit(f, { title });
-                        await writes.current;
-                      },
-                    })
-                  }
-                >
-                  ✎
-                </button>
-                <button
-                  aria-label={`Delete ${f.data.title}`}
-                  title={`Delete ${f.data.title}`}
-                  className="danger"
-                  onClick={() =>
-                    setConfirmation({
-                      title: "Delete folder?",
-                      message: `Delete “${f.data.title}”? Notes will move to Unfiled unless you choose to delete them too.`,
-                      label: "Delete",
-                      checkboxLabel:
-                        "Also delete notes in this folder and their summaries",
-                      action: async (deleteNotes) => {
-                        await writes.current;
-                        await local.removeFolder(f.id, deleteNotes);
-                        await reload();
-                        setStatus("Saved on this device · awaiting sync");
-                        if (folder === f.id) setFolder("all");
-                        if (
-                          deleteNotes &&
-                          notes.some(
-                            (n) => n.id === active && n.data.folderId === f.id,
-                          )
-                        ) {
-                          lastNote.current = null;
-                          setActive(null);
-                        }
-                      },
-                    })
-                  }
-                >
-                  <TrashIcon />
-                </button>
-              </div>
-              <div
-                id={`folder-${f.id}`}
-                className="folder-notes"
-                hidden={!expanded.has(f.id)}
-              >
-                {notes
-                  .filter((n) => n.data.folderId === f.id)
-                  .map((n) => (
-                    <button
-                      key={n.id}
-                      className={active === n.id ? "selected" : ""}
-                      draggable
-                      onDragStart={(e) => dragNote(e, n.id)}
-                      onDragEnd={() => setDropTarget(null)}
-                      onClick={() => {
-                        setActive(n.id);
-                        setTab("original");
-                        setHistory(null);
-                      }}
-                    >
-                      {n.data.title || "Untitled"}
-                    </button>
-                  ))}
-                {!notes.some((n) => n.data.folderId === f.id) && (
-                  <small>No notes. Drop a note here.</small>
-                )}
-              </div>
-            </div>
-          ))}
-        </nav>
-      </aside>
-      <section className="note-list">
-        <div className="list-heading">
-          <h2>
-            {folder === "all"
-              ? "All notes"
-              : folder === "unfiled"
-                ? "Unfiled"
-                : folders.find((f) => f.id === folder)?.data.title}
-          </h2>
-        </div>
-        {filtered.length ? (
-          filtered.map((n) => (
+              {showExpenses ? "Expenses" : showSettings ? "Settings" : "Notes"}
+            </a>
             <div
-              key={n.id}
-              className={`note-row ${n.id === active ? "selected" : ""}`}
-              draggable
-              onDragStart={(e) => dragNote(e, n.id)}
-              onDragEnd={() => setDropTarget(null)}
+              className="workspace-tools"
+              role="group"
+              aria-label="Workspace actions"
             >
               <button
-                className="note-item"
-                onClick={() => {
-                  setActive(n.id);
-                  setTab("original");
-                  setHistory(null);
-                }}
+                className={isSyncing ? "sync-button is-syncing" : "sync-button"}
+                aria-busy={isSyncing}
+                aria-label="Sync"
+                title={count ? `Sync (${count} pending)` : "Sync"}
+                onClick={() => void doSync()}
+                disabled={busy || isSyncing}
               >
-                <strong>{n.data.title || "Untitled"}</strong>
-                <p>{plainText(n.data.document).slice(0, 100)}</p>
-                {n.data.conflictOf && (
-                  <small>Conflict copy · compare with original</small>
-                )}
+                <ActionIcon name="sync" />
               </button>
-              <button
-                className="note-move"
-                aria-label={`Add ${n.data.title || "Untitled"} to folder`}
-                title="Add to folder"
-                onClick={() => askMove(n)}
-              >
-                ▱
-              </button>
-              <button
-                className="danger note-delete"
-                aria-label={`Delete ${n.data.title || "Untitled"}`}
-                title="Delete note"
-                onClick={() => deleteNote(n)}
-              >
-                <TrashIcon />
-              </button>
+              <AppLauncher
+                currentApp="notes"
+                iconOnly
+                registryUrl={
+                  process.env.NEXT_PUBLIC_AJ_REGISTRY_URL || undefined
+                }
+                allowLocalhost={
+                  process.env.NODE_ENV === "development" &&
+                  process.env.NEXT_PUBLIC_AJ_LOCAL_DEVELOPMENT === "true"
+                }
+              />
             </div>
-          ))
-        ) : (
-          <p className="empty-list">No notes here yet.</p>
+          </header>
+          <nav className="workspace-switch" aria-label="Workspace sections">
+            <button
+              aria-current={!showExpenses && !showSettings ? "page" : undefined}
+              onClick={() => navigate("/")}
+            >
+              Notes
+            </button>
+            <button
+              aria-current={showExpenses ? "page" : undefined}
+              onClick={() => navigate("/expenses")}
+            >
+              Expenses
+            </button>
+          </nav>
+        </>
+      )}
+      {!active && !showExpenses && !showSettings && (
+        <button
+          className="floating-add"
+          aria-label="New note"
+          title="New note"
+          disabled={creatingNote}
+          onClick={() => void createNote()}
+        >
+          <NotesIcon />
+        </button>
+      )}
+      <div className="workspace-feedback">
+        {rows.some((r) => r.data.syncError && !r.data.rejectionDismissed) && (
+          <button
+            className="review-expenses"
+            onClick={() => navigate("/expenses")}
+          >
+            Review rejected expense changes →
+          </button>
         )}
-      </section>
-      <main className="main">
-        <div className="sync-status" role="status">
+        <div className="sync-status sr-only" role="status">
           {status}
         </div>
         {error && (
           <div className="notice" role="alert">
             {error}{" "}
-            <button
-              onClick={() => void loginWithGoogle()}
-              disabled={signingIn}
-              aria-busy={signingIn}
-            >
-              {signingIn && (
-                <span className="login-spinner" aria-hidden="true" />
-              )}
-              {signingIn ? "Connecting to Google…" : "Sign in"}
-            </button>
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               ×
             </button>
           </div>
         )}
-        {showSettings ? (
+      </div>
+      <Modal
+        open={menuOpen}
+        title="AJ Notes"
+        close={() => setMenuOpen(false)}
+        className="app-drawer"
+      >
+        <nav aria-label="Main navigation">
+          <button
+            className={!showExpenses && !showSettings ? "selected" : ""}
+            onClick={() => navigate("/")}
+          >
+            <span className="drawer-icon">
+              <NotesIcon />
+            </span>{" "}
+            Notes
+          </button>
+          <div className="drawer-folders" role="group" aria-label="Folders">
+            <button
+              className={folder === "all" ? "selected" : ""}
+              onClick={() => {
+                setFolder("all");
+                navigate("/");
+              }}
+            >
+              All <span>{notes.length}</span>
+            </button>
+            <button
+              className={`${folder === "unfiled" ? "selected" : ""} ${dropTarget === "unfiled" ? "drop-target" : ""}`}
+              {...dropProps("unfiled")}
+              onClick={() => {
+                setFolder("unfiled");
+                navigate("/");
+              }}
+            >
+              Unfiled
+            </button>
+            <div className="section-label">
+              FOLDERS{" "}
+              <button
+                aria-label="New folder"
+                onClick={() =>
+                  setInputDialog({
+                    title: "New folder",
+                    label: "Folder name",
+                    maxLength: 200,
+                    action: async (title) => {
+                      await writes.current;
+                      const id = crypto.randomUUID();
+                      await local.save("folders", id, { title });
+                      await reload();
+                      setStatus("Saved on this device · awaiting sync");
+                      setExpanded((old) => new Set([...old, id]));
+                    },
+                  })
+                }
+              >
+                ＋
+              </button>
+            </div>
+            {folders.map((f) => (
+              <div
+                className={`folder-group ${dropTarget === f.id ? "drop-target" : ""}`}
+                key={f.id}
+                {...dropProps(f.id)}
+              >
+                <div className="folder">
+                  <button
+                    className="folder-toggle"
+                    aria-label={`${expanded.has(f.id) ? "Collapse" : "Expand"} ${f.data.title}`}
+                    aria-expanded={expanded.has(f.id)}
+                    aria-controls={`folder-${f.id}`}
+                    onClick={() =>
+                      setExpanded((old) => {
+                        const next = new Set(old);
+                        if (next.has(f.id)) next.delete(f.id);
+                        else next.add(f.id);
+                        return next;
+                      })
+                    }
+                  >
+                    {expanded.has(f.id) ? "▾" : "▸"}
+                  </button>
+                  <button
+                    className={`folder-name ${folder === f.id ? "selected" : ""}`}
+                    onClick={() => {
+                      setFolder(f.id);
+                      navigate("/");
+                    }}
+                  >
+                    <ActionIcon name="folder" /> {f.data.title}
+                  </button>
+                </div>
+                <div
+                  id={`folder-${f.id}`}
+                  className="folder-notes"
+                  hidden={!expanded.has(f.id)}
+                >
+                  {notes
+                    .filter((n) => n.data.folderId === f.id)
+                    .map((n) => (
+                      <button
+                        key={n.id}
+                        className={active === n.id ? "selected" : ""}
+                        draggable
+                        onDragStart={(e) => dragNote(e, n.id)}
+                        onDragEnd={() => setDropTarget(null)}
+                        onClick={() => {
+                          setActive(n.id);
+                          setTab("original");
+                          setHistory(null);
+                        }}
+                      >
+                        {noteTitle(n.data)}
+                      </button>
+                    ))}
+                  {!notes.some((n) => n.data.folderId === f.id) && (
+                    <small>No notes. Drop a note here.</small>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+          <button
+            className={showExpenses ? "selected" : ""}
+            onClick={() => navigate("/expenses")}
+          >
+            <ActionIcon name="expense" /> Expenses
+          </button>
+          <hr />
+          <button onClick={() => navigate("/settings")}>
+            <ActionIcon name="settings" /> Settings
+          </button>
+        </nav>
+        <div className="drawer-account">
+          <div className="account-avatar" aria-hidden="true">
+            {(account.name || account.email || "A").slice(0, 1).toUpperCase()}
+          </div>
+          <div className="account-details">
+            <strong>{account.name || "Your account"}</strong>
+            <span>{account.email || "Signed in on this device"}</span>
+          </div>
+          <button
+            aria-label="Log out"
+            title="Log out"
+            onClick={() => {
+              setMenuOpen(false);
+              void logout();
+            }}
+          >
+            <ActionIcon name="logout" />
+          </button>
+        </div>
+      </Modal>
+      {!showExpenses && !showSettings && (
+        <div className="notes-panel">
+          <div className="notes-filters">
+            <input
+              aria-label="Search notes"
+              placeholder="Search notes"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="folder-picker">
+              <Dropdown
+                aria-label="Filter by folder"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+              >
+                <option value="all">All folders</option>
+                <option value="unfiled">Unfiled</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.data.title}
+                  </option>
+                ))}
+              </Dropdown>
+            </div>
+          </div>
+          <section className="note-list">
+            {filtered.length ? (
+              filtered.map((n) => (
+                <div
+                  key={n.id}
+                  className={`note-row ${n.id === active ? "selected" : ""}`}
+                  draggable
+                  onDragStart={(e) => dragNote(e, n.id)}
+                  onDragEnd={() => setDropTarget(null)}
+                >
+                  <button
+                    className="note-item"
+                    onClick={() => {
+                      setActive(n.id);
+                      setTab("original");
+                      setHistory(null);
+                    }}
+                  >
+                    <strong>{noteTitle(n.data)}</strong>
+                    <p>
+                      {plainText(n.data.document).slice(0, 320) || "Empty note"}
+                    </p>
+                    {n.data.conflictOf && (
+                      <small>Conflict copy · compare with original</small>
+                    )}
+                  </button>
+                  <span className="note-card-folder">
+                    <ActionIcon name="folder" />
+                    {folders.find((f) => f.id === n.data.folderId)?.data
+                      .title || "Unfiled"}
+                  </span>
+                  <button
+                    className="note-move"
+                    aria-label={`Add ${noteTitle(n.data)} to folder`}
+                    title="Add to folder"
+                    onClick={() => askMove(n)}
+                  >
+                    <ActionIcon name="folder" />
+                  </button>
+                  <button
+                    className="danger note-delete"
+                    aria-label={`Delete ${noteTitle(n.data)}`}
+                    title="Delete note"
+                    onClick={() => deleteNote(n)}
+                  >
+                    <TrashIcon />
+                  </button>
+                </div>
+              ))
+            ) : (
+              <p className="empty-list">No notes here yet.</p>
+            )}
+          </section>
+        </div>
+      )}
+      <main className="main">
+        {!showExpenses && !showSettings && active && !note && (
+          <button className="notes-back" onClick={() => setActive(null)}>
+            ← Notes
+          </button>
+        )}
+        {showExpenses ? (
+          <Expenses rows={rows} reload={reload} />
+        ) : showSettings ? (
           <Settings
             data={settings}
             close={closeSettings}
@@ -736,48 +843,118 @@ export default function Workspace() {
           />
         ) : note ? (
           <article className="document">
-            <div className="document-top">
-              <select
-                aria-label="Move note to folder"
-                value={note.data.folderId || ""}
-                onChange={(e) => moveNote(note, e.target.value || null)}
-              >
-                <option value="">Unfiled</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.data.title}
-                  </option>
-                ))}
-              </select>
+            <header className="editor-heading">
               <button
-                className="primary"
-                disabled={busy}
-                onClick={() => void summarize()}
+                className="editor-back"
+                aria-label="Back to notes"
+                title="Back to notes"
+                onClick={() => setActive(null)}
               >
-                {busy ? "Summarizing…" : "✧ Summarize"}
+                <ActionIcon name="back" />
               </button>
-              <button
-                className="danger"
-                aria-label="Delete note"
-                title="Delete note"
-                onClick={() => deleteNote(note)}
-              >
-                <TrashIcon />
-              </button>
-            </div>
-            <input
-              className="title"
-              maxLength={500}
-              aria-label="Note title"
-              value={note.data.title || ""}
-              placeholder="Untitled"
-              onChange={(e) =>
-                edit(note, {
-                  ...(latest.current.get(note.id) || note.data),
-                  title: e.target.value,
-                })
-              }
-            />
+              <input
+                className="title"
+                maxLength={500}
+                aria-label="Note title"
+                value={note.data.title || ""}
+                placeholder={noteTitle(note.data)}
+                onChange={(e) =>
+                  edit(note, {
+                    ...(latest.current.get(note.id) || note.data),
+                    title: e.target.value,
+                  })
+                }
+              />
+              <div className="editor-note-actions">
+                <MantineProvider>
+                  <Popover
+                    opened={folderMenu}
+                    onChange={setFolderMenu}
+                    position="bottom-end"
+                    floatingStrategy="fixed"
+                    trapFocus
+                    offset={8}
+                    transitionProps={{
+                      transition: "pop-top-right",
+                      duration: 140,
+                    }}
+                  >
+                    <Popover.Target>
+                      <button
+                        aria-label="Note folder"
+                        title={
+                          folders.find((f) => f.id === note.data.folderId)?.data
+                            .title || "Unfiled"
+                        }
+                        aria-expanded={folderMenu}
+                        onClick={() => setFolderMenu((open) => !open)}
+                      >
+                        <ActionIcon name="folder" />
+                      </button>
+                    </Popover.Target>
+                    <Popover.Dropdown className="editor-folder-popup">
+                      <div role="group" aria-label="Note folder">
+                        {[
+                          { id: "", data: { title: "Unfiled" } },
+                          ...folders,
+                        ].map((f) => (
+                          <button
+                            key={f.id}
+                            aria-pressed={(note.data.folderId || "") === f.id}
+                            onClick={() => {
+                              moveNote(note, f.id || null);
+                              setFolderMenu(false);
+                            }}
+                          >
+                            <ActionIcon name="folder" />
+                            {f.data.title}
+                          </button>
+                        ))}
+                        <button
+                          onClick={() => {
+                            setFolderMenu(false);
+                            setInputDialog({
+                              title: "New folder",
+                              label: "Folder name",
+                              maxLength: 200,
+                              action: async (title) => {
+                                await writes.current;
+                                const id = crypto.randomUUID();
+                                await local.save("folders", id, { title });
+                                await reload();
+                                moveNote(note, id);
+                                await writes.current;
+                              },
+                            });
+                          }}
+                        >
+                          <span aria-hidden="true">＋</span> New folder
+                        </button>
+                      </div>
+                    </Popover.Dropdown>
+                  </Popover>
+                </MantineProvider>
+                <button
+                  aria-label={busy ? "Summarizing" : "Summarize"}
+                  title="Summarize"
+                  disabled={busy}
+                  onClick={() => void summarize()}
+                >
+                  <span aria-hidden="true">✧</span>
+                  <span className="summarize-label">
+                    {busy ? "Summarizing…" : "Summarize"}
+                  </span>
+                </button>
+                <button
+                  className="danger"
+                  aria-label="Delete note"
+                  title="Delete note"
+                  onClick={() => deleteNote(note)}
+                >
+                  <TrashIcon />
+                </button>
+              </div>
+            </header>
             {!!note.data.conflictVersions?.length && (
               <details className="notice">
                 <summary>
@@ -858,7 +1035,7 @@ export default function Workspace() {
             </div>
             {tab === "original" ? (
               <Editor
-                key={`original:${note.id}:${note.revision}`}
+                key={`original:${note.id}`}
                 document={note.data.document || []}
                 onChange={(document) =>
                   edit(note, {
@@ -873,7 +1050,7 @@ export default function Workspace() {
                 <div className="summary-controls">
                   <label>
                     Version{" "}
-                    <select
+                    <Dropdown
                       value={history || "current"}
                       onChange={(e) =>
                         setHistory(
@@ -892,7 +1069,7 @@ export default function Workspace() {
                             ).toLocaleString()}
                           </option>
                         ))}
-                    </select>
+                    </Dropdown>
                   </label>
                   {summary && (
                     <button
@@ -929,7 +1106,7 @@ export default function Workspace() {
                       <p className="muted">Previous version · read only</p>
                     )}
                     <Editor
-                      key={`summary:${summary.id}:${summary.revision}`}
+                      key={`summary:${summary.id}`}
                       document={summary.data.document || []}
                       readOnly={Boolean(history)}
                       onChange={(document) => {
@@ -959,7 +1136,11 @@ export default function Workspace() {
         ) : (
           <div className="empty welcome">
             <h1>{active ? "Note not found" : "Notes"}</h1>
-            <button className="primary" onClick={() => void createNote()}>
+            <button
+              className="primary"
+              disabled={creatingNote}
+              onClick={() => void createNote()}
+            >
               ＋ Write a note
             </button>
           </div>

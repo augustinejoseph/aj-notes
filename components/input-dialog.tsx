@@ -1,4 +1,5 @@
 "use client";
+import { Dropdown } from "./dropdown";
 import { useEffect, useRef, useState } from "react";
 
 export function InputDialog({
@@ -20,14 +21,13 @@ export function InputDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const select = useRef<HTMLSelectElement>(null);
   const [value, setValue] = useState(initialValue);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.showModal();
-    (field.current || select.current)?.focus();
+    field.current?.focus();
     field.current?.select();
     return () => previous?.focus();
   }, []);
@@ -59,8 +59,7 @@ export function InputDialog({
         <label className="dialog-field">
           {label}
           {options ? (
-            <select
-              ref={select}
+            <Dropdown
               aria-label={label}
               value={value}
               disabled={busy}
@@ -71,7 +70,7 @@ export function InputDialog({
                   {option.label}
                 </option>
               ))}
-            </select>
+            </Dropdown>
           ) : (
             <input
               ref={field}

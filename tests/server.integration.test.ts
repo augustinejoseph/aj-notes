@@ -46,6 +46,92 @@ describe.skipIf(!url)("PostgreSQL sync and summary integration", () => {
     vi.unstubAllGlobals();
     await sql().end();
   });
+  async function financial(
+    kind: "people" | "expenses" | "expense_events",
+    data: RecordRow["data"],
+    entityId: string = randomUUID(),
+    account = owner,
+  ) {
+    return mutate(account, {
+      id: randomUUID(),
+      kind,
+      entityId,
+      baseRevision: 0,
+      deleted: false,
+      data,
+    });
+  }
+  async function expenseFixture() {
+    const person = await financial("people", { name: "Alex" });
+    const result = await financial("expenses", {
+      personId: person.rows[0].id,
+      direction: "receivable",
+      amount: 10000,
+      reason: "Dinner",
+      date: "2026-12-11",
+      dueDate: null,
+      createdAt: "2026-12-11T12:00:00.000Z",
+    });
+    return result.rows[0];
+  }
+  it("protects expense retries and rejects concurrent repayments", async () => {
+    const entry = await expenseFixture();
+    const event = {
+      entryId: entry.id,
+      previousId: null,
+      createdAt: "2026-12-11T13:00:00.000Z",
+      action: { type: "repayment", amount: 7000, date: "2026-12-11" },
+    };
+    const m: Mutation = {
+      id: randomUUID(),
+      kind: "expense_events",
+      entityId: randomUUID(),
+      baseRevision: 0,
+      deleted: false,
+      data: event,
+    };
+    const competing: Mutation = {
+      ...m,
+      id: randomUUID(),
+      entityId: randomUUID(),
+    };
+    const results = await Promise.all([
+      mutate(owner, m),
+      mutate(owner, competing),
+    ]);
+    expect(results.filter((r) => r.rows.length === 1)).toHaveLength(1);
+    expect(results.filter((r) => "rejected" in r)).toHaveLength(1);
+    expect(await mutate(owner, m)).toEqual(results[0]);
+    expect(await mutate(owner, competing)).toEqual(results[1]);
+    const [{ count }] =
+      await sql()`SELECT count(*)::int AS count FROM expense_events WHERE owner=${owner}`;
+    expect(count).toBe(1);
+  });
+  it("keeps financial history immutable and enforces ownership", async () => {
+    const entry = await expenseFixture();
+    expect(await financial("expenses", entry.data, entry.id)).toHaveProperty(
+      "rejected",
+    );
+    const other = randomUUID();
+    await sql()`INSERT INTO users(id,email) VALUES (${other},${other + "@example.test"})`;
+    expect(
+      await financial("expenses", entry.data, randomUUID(), other),
+    ).toHaveProperty("rejected");
+    expect(
+      await financial(
+        "expense_events",
+        {
+          entryId: entry.id,
+          previousId: null,
+          createdAt: "2026-12-11T13:00:00.000Z",
+          action: { type: "void", reason: "Wrong account" },
+        },
+        randomUUID(),
+        other,
+      ),
+    ).toHaveProperty("rejected");
+    expect((await pullChanges(other, 0)).changes).toHaveLength(0);
+  });
   it("persists once when an acknowledged response is lost and retried", async () => {
     const m = note();
     const first = await mutate(owner, m);

@@ -71,3 +71,12 @@ For browser tests, install Playwright in your test tooling, start the production
 - Production Chrome checks passed for the new workflows, including offline folder deletion and moving a note out before deleting its source folder. Existing editing, conflict restoration, images, summaries, routing, offline, retry, Settings, and confirmation checks passed too.
 - TypeScript, formatting, production build, offline asset generation, and diff whitespace checks passed. Desktop and mobile folder screenshots were inspected; mobile folders use stacked rows to keep names and controls readable.
 - Hosted authentication/services and physical-device testing remain unverified.
+
+## Expenses and navigation
+
+- Open the hamburger menu on desktop and mobile. Verify Notes and Expenses navigation, Settings, sign-out, Escape dismissal, outside-click dismissal, focus containment, and focus restoration.
+- Create entries in both directions with the same saved person. Check INR formatting, default date, optional due date, direction colors, separate person balances, search, status filters, and overdue amounts.
+- Record partial and complete repayments; manually close a repaid entry. Correct details, void a repayment with a reason, and verify a closed entry reopens when its balance becomes positive. Void an entry and inspect its retained history.
+- Create entries and repayments offline, reopen `/expenses` offline, reconnect, and verify each event syncs once. Simulate a lost response and a concurrent device repayment; the stale proposal must remain visible for review and must not affect accepted balances.
+- Verify rejected changes are excluded from totals, can be reviewed and corrected, and trigger a sign-out data-loss warning until dismissed.
+- Run `node scripts/expenses-browser-check.cjs` with the production preview and Playwright environment settings above. The PostgreSQL suite includes real concurrent repayment, receipt retry, immutable record, and ownership checks.

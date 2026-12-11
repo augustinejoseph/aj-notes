@@ -8,6 +8,7 @@
     "start": "next start --port 3003",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "db:seed": "node scripts/seed-demo.mjs",
     "db:migrate": "node --import ./scripts/load-config.mjs scripts/migrate.mjs",
     "format": "prettier --write . --ignore-unknown",
     "format:check": "prettier --check . --ignore-unknown"

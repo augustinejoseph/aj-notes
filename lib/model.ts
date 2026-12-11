@@ -1,5 +1,14 @@
 import { z } from "zod";
-export const kinds = ["folders", "notes", "summaries", "settings"] as const;
+import { personSchema, expenseSchema, eventSchema } from "./expenses";
+export const kinds = [
+  "folders",
+  "notes",
+  "summaries",
+  "settings",
+  "people",
+  "expenses",
+  "expense_events",
+] as const;
 export type Kind = (typeof kinds)[number];
 export type Block = {
   id?: string;
@@ -119,6 +128,25 @@ export const mutationSchema = z
     data: z.record(z.string(), z.unknown()),
   })
   .superRefine((m, c) => {
+    const financial = {
+      people: personSchema,
+      expenses: expenseSchema,
+      expense_events: eventSchema,
+    };
+    if (m.kind in financial) {
+      const schema = financial[m.kind as keyof typeof financial];
+      if (
+        m.deleted ||
+        m.baseRevision !== 0 ||
+        !schema.safeParse(m.data).success
+      )
+        c.addIssue({
+          code: "custom",
+          message:
+            "Invalid financial record; use a new correction event instead of changing history",
+        });
+      return;
+    }
     if (m.deleted) return;
     if (
       ["notes", "summaries"].includes(m.kind) &&
@@ -171,6 +199,26 @@ export function plainText(blocks: unknown): string {
     .map(plainText)
     .filter(Boolean)
     .join("\n");
+}
+export function sameDocument(a: unknown, b: unknown): boolean {
+  const serialize = (value: unknown) =>
+    JSON.stringify(value, (_key, entry) =>
+      entry && typeof entry === "object" && !Array.isArray(entry)
+        ? Object.fromEntries(
+            Object.entries(entry).sort(([left], [right]) =>
+              left.localeCompare(right),
+            ),
+          )
+        : entry,
+    );
+  return serialize(a) === serialize(b);
+}
+export function noteTitle(data: Data): string {
+  return (
+    data.title?.trim() ||
+    plainText(data.document).replace(/\s+/g, " ").trim().slice(0, 80) ||
+    "Untitled"
+  );
 }
 export function applyMutation(
   existing: RecordRow | undefined,

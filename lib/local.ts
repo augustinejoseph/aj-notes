@@ -1,5 +1,13 @@
 "use client";
 import { openDB, deleteDB, type IDBPDatabase } from "idb";
+import {
+  appendEvent,
+  expenseStates,
+  expenseSchema,
+  personSchema,
+  eventSchema,
+} from "./expenses";
+import type { ExpenseAction } from "./expenses";
 import { prepareImage } from "./image-file";
 import {
   type RecordRow,
@@ -97,6 +105,129 @@ export async function save(
     await tx.done;
     notify();
   });
+}
+// Financial records are append-only; commit related records and their outbox together.
+export async function saveFinancial(
+  items: {
+    kind: "people" | "expenses" | "expense_events";
+    id: string;
+    data: Data;
+  }[],
+) {
+  await exclusive(async () => {
+    const db = await database();
+    const tx = db.transaction(["records", "outbox"], "readwrite");
+    void tx.done.catch(() => {}); // Validation may abort the transaction before awaiting completion.
+    const rows = (await tx.objectStore("records").getAll()) as RecordRow[];
+    let order = Math.max(
+      Date.now(),
+      ...((await tx.objectStore("outbox").getAll()) as QueueItem[]).map(
+        (m) => m.order + 1,
+      ),
+    );
+    for (const item of items) {
+      const key = `${item.kind}:${item.id}`;
+      if (await tx.objectStore("records").get(key)) {
+        tx.abort();
+        throw new Error("Financial records cannot be overwritten");
+      }
+      try {
+        const schema =
+          item.kind === "people"
+            ? personSchema
+            : item.kind === "expenses"
+              ? expenseSchema
+              : eventSchema;
+        schema.parse(item.data);
+        if (
+          item.kind === "people" &&
+          rows.some(
+            (r) =>
+              r.kind === "people" &&
+              !r.data.syncError &&
+              String(r.data.name).trim().toLowerCase() ===
+                String(item.data.name).trim().toLowerCase(),
+          )
+        )
+          throw new Error(
+            "This person already exists. Select the saved person.",
+          );
+        const personId =
+          item.kind === "expenses"
+            ? item.data.personId
+            : item.kind === "expense_events" &&
+                (item.data.action as ExpenseAction).type === "edit"
+              ? (item.data.action as Extract<ExpenseAction, { type: "edit" }>)
+                  .details.personId
+              : null;
+        if (
+          personId &&
+          !rows.some(
+            (r) =>
+              r.kind === "people" && r.id === personId && !r.data.syncError,
+          )
+        )
+          throw new Error("Select a saved person");
+        if (item.kind === "expense_events") {
+          const state = expenseStates(rows).find(
+            (s) => s.id === item.data.entryId,
+          );
+          if (!state) throw new Error("Expense unavailable");
+          appendEvent(state, item.id, item.data);
+        }
+        const row: RecordRow = { ...item, revision: 0, deleted: false };
+        rows.push(row);
+        await tx.objectStore("records").put({ ...row, key });
+        await tx.objectStore("outbox").put({
+          key,
+          id: crypto.randomUUID(),
+          kind: item.kind,
+          entityId: item.id,
+          baseRevision: 0,
+          deleted: false,
+          data: item.data,
+          order: order++,
+        });
+      } catch (error) {
+        tx.abort();
+        throw error;
+      }
+    }
+    await tx.done;
+  });
+  notify();
+}
+export async function addExpenseEvent(
+  entryId: string,
+  action: ExpenseAction,
+  previousId: string | null,
+) {
+  await saveFinancial([
+    {
+      kind: "expense_events",
+      id: crypto.randomUUID(),
+      data: {
+        entryId,
+        previousId,
+        action,
+        createdAt: new Date().toISOString(),
+      },
+    },
+  ]);
+}
+export async function dismissFinancialRejection(row: RecordRow) {
+  await exclusive(async () => {
+    const db = await database();
+    const key = `${row.kind}:${row.id}`;
+    const current = await db.get("records", key);
+    if (!current?.data.syncError)
+      throw new Error("Only rejected changes can be dismissed");
+    await db.put("records", {
+      ...current,
+      data: { ...current.data, rejectionDismissed: true },
+    });
+  });
+  notify();
 }
 // Apply folder removal and its local note changes in one IndexedDB transaction.
 export async function removeFolder(id: string, deleteNotes: boolean) {
@@ -278,6 +409,22 @@ export async function sync(progress: (message: string) => void) {
           }),
         })
       ).json();
+      if (result.rejected) {
+        await exclusive(async () => {
+          const key = `${m.kind}:${m.entityId}`;
+          const tx = db.transaction(["records", "outbox"], "readwrite");
+          const record = await tx.objectStore("records").get(key);
+          if (record)
+            await tx.objectStore("records").put({
+              ...record,
+              data: { ...record.data, syncError: result.rejected },
+            });
+          await tx.objectStore("outbox").delete(key);
+          await tx.done;
+        });
+        notify();
+        continue;
+      }
       await exclusive(async () => {
         const key = `${m.kind}:${m.entityId}`;
         const tx = db.transaction(["records", "outbox"], "readwrite");
@@ -339,7 +486,7 @@ export async function sync(progress: (message: string) => void) {
         const row = change.payload;
         if (row.kind === "images") {
           if (!(await db.get("images", row.id))) {
-            progress(`Downloading images and notes… ${++total}`);
+            progress(`Downloading notes, expenses and images… ${++total}`);
             const blob = await (await api(`images/${row.id}`)).blob();
             await exclusive(async () => {
               await db.put("images", { id: row.id, blob, uploaded: true });

@@ -3,6 +3,8 @@ import {
   applyMutation,
   mutationSchema,
   plainText,
+  noteTitle,
+  sameDocument,
   validateDocument,
   type RecordRow,
   type Mutation,
@@ -167,4 +169,77 @@ describe("AI source extraction", () => {
     expect(text).not.toContain("/private");
     expect(text).not.toContain("Do not send");
   });
+});
+
+describe("note display titles", () => {
+  it("uses opening text until an explicit title is supplied", () => {
+    const document = [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "Opening words\ncontinue here" }],
+      },
+    ];
+    expect(noteTitle({ title: "", document })).toBe(
+      "Opening words continue here",
+    );
+    expect(noteTitle({ title: "   ", document })).toBe(
+      "Opening words continue here",
+    );
+    expect(noteTitle({ title: " My title ", document })).toBe("My title");
+    expect(noteTitle({ document: [] })).toBe("Untitled");
+    expect(
+      noteTitle({
+        document: [
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "a".repeat(100) }],
+          },
+        ],
+      }),
+    ).toHaveLength(80);
+    expect(
+      mutationSchema.safeParse({
+        ...mutation,
+        data: { ...mutation.data, title: "" },
+      }).success,
+    ).toBe(true);
+  });
+});
+
+it("recognizes synced documents regardless of JSON property order", () => {
+  const document = [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: "Keep my undo history",
+          styles: { bold: true, fontSize: "24" },
+        },
+      ],
+    },
+  ];
+  const reordered = [
+    {
+      content: [
+        {
+          styles: { fontSize: "24", bold: true },
+          text: "Keep my undo history",
+          type: "text",
+        },
+      ],
+      type: "paragraph",
+    },
+  ];
+  expect(sameDocument(document, reordered)).toBe(true);
+  expect(sameDocument(document, [{ type: "paragraph", content: [] }])).toBe(
+    false,
+  );
+  expect(
+    sameDocument(
+      [{ type: "paragraph" }, { type: "heading" }],
+      [{ type: "heading" }, { type: "paragraph" }],
+    ),
+  ).toBe(false);
+  expect(sameDocument([], document)).toBe(false);
 });

@@ -69,17 +69,20 @@ function DetailValues({
 export default function Expenses({
   rows,
   reload,
+  selected,
+  setSelected,
 }: {
   rows: RecordRow[];
   reload: () => Promise<void>;
+  selected: string | null;
+  setSelected: (id: string | null) => void;
 }) {
   const [query, setQuery] = useState(""),
     [direction, setDirection] = useState("all"),
     [person, setPerson] = useState("all"),
     [includeHistory, setIncludeHistory] = useState(false),
     [overdue, setOverdue] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null),
-    [form, setForm] = useState<Form | null>(null),
+  const [form, setForm] = useState<Form | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const people = rows

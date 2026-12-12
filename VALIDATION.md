@@ -80,3 +80,13 @@ For browser tests, install Playwright in your test tooling, start the production
 - Create entries and repayments offline, reopen `/expenses` offline, reconnect, and verify each event syncs once. Simulate a lost response and a concurrent device repayment; the stale proposal must remain visible for review and must not affect accepted balances.
 - Verify rejected changes are excluded from totals, can be reviewed and corrected, and trigger a sign-out data-loss warning until dismissed.
 - Run `node scripts/expenses-browser-check.cjs` with the production preview and Playwright environment settings above. The PostgreSQL suite includes real concurrent repayment, receipt retry, immutable record, and ownership checks.
+
+## Loans, empty notes, and navigation (2026-12-12)
+
+- Production build and TypeScript checks pass. The isolated PostgreSQL suite passes all 91 tests, including loan EMI/share validation, partial payments, principal prepayments, floating-rate changes, correction history, immutable records, idempotent retries, concurrent event rejection, and account/person isolation.
+- `scripts/loans-browser-check.cjs` passes in Chrome: new blank notes create no saved entry, title-only notes persist, the first folder option creates/selects a folder, primary menu sections precede the flat folder list, loan people stay separate from Expenses, shared EMI contributions/prepayments/rate adjustments/settings produce the expected balances, and loans reopen after sync and offline reload.
+- Loan screenshots were inspected at desktop and phone widths; overflow assertions pass at 1440, 768 and 390 pixels. Synthetic horizontal touch events switch Notes and Expenses.
+- The Notes browser regression suite passes, including images, diagrams, summaries, offline reopening, lost-response retry, in-flight edits, Settings, conflict restoration, folder actions, confirmation cancellation and note deletion. Local reloads now discard reads started before newer edits so they cannot replace fresh editor content.
+- The Expenses browser regression suite passes, including offline repayments/corrections, sync retry, concurrent review, responsive layouts, folder filtering and mobile note navigation.
+- Loan figures are monthly estimates. Interest accrues on opening principal, EMI contributions pay interest first, prepayments reduce principal after monthly interest, and unpaid interest carries without compounding. Daily bank interest, fees, and late penalties are excluded. Repo changes require the lender's applied rate and effective EMI month to be entered manually.
+- Apply `npm run db:migrate` against the deployment database before starting this version. Only the isolated local test database was migrated during validation.

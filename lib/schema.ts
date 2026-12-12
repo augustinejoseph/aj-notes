@@ -33,6 +33,9 @@ export const settings = pgTable("settings", fields());
 export const people = pgTable("people", fields());
 export const expenses = pgTable("expenses", fields());
 export const expenseEvents = pgTable("expense_events", fields());
+export const loanPeople = pgTable("loan_people", fields());
+export const loans = pgTable("loans", fields());
+export const loanEvents = pgTable("loan_events", fields());
 export const images = pgTable("images", {
   id: uuid().primaryKey(),
   owner: text()

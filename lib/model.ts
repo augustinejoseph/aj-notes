@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loanSchemas } from "./loans";
 import { personSchema, expenseSchema, eventSchema } from "./expenses";
 export const kinds = [
   "folders",
@@ -8,6 +9,9 @@ export const kinds = [
   "people",
   "expenses",
   "expense_events",
+  "loan_people",
+  "loans",
+  "loan_events",
 ] as const;
 export type Kind = (typeof kinds)[number];
 export type Block = {
@@ -129,6 +133,7 @@ export const mutationSchema = z
   })
   .superRefine((m, c) => {
     const financial = {
+      ...loanSchemas,
       people: personSchema,
       expenses: expenseSchema,
       expense_events: eventSchema,
@@ -199,6 +204,19 @@ export function plainText(blocks: unknown): string {
     .map(plainText)
     .filter(Boolean)
     .join("\n");
+}
+export function hasNoteContent(data: Data): boolean {
+  const hasImage = (blocks: Block[]): boolean =>
+    blocks.some(
+      (block) =>
+        (block.type === "image" && Boolean(block.props?.url)) ||
+        hasImage(block.children || []),
+    );
+  return Boolean(
+    data.title?.trim() ||
+    plainText(data.document).trim() ||
+    hasImage(data.document || []),
+  );
 }
 export function sameDocument(a: unknown, b: unknown): boolean {
   const serialize = (value: unknown) =>

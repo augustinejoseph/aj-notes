@@ -51,9 +51,9 @@ The lockfile overrides transitive UUID and KaTeX packages to patched versions wh
 
 `npm test`, `npm run typecheck`, `npm run build`. See `VALIDATION.md` for device, integration, and offline acceptance checks. No Markdown import/export is included.
 
-The hamburger menu opens Notes, Expenses, Settings, and sign-out on every screen size. Notes combines folders and the note list in one panel; on mobile, use All notes to return from the editor.
+The hamburger menu opens Notes, Expenses, Loans, folders, Settings, and sign-out on every screen size. Swipe horizontally on the Notes and Expenses home screens to switch between them. New notes stay unsaved until they contain a title, body text, a diagram, or an image. Existing notes are retained when cleared. Notes combines folders and the note list in one panel; on mobile, use All notes to return from the editor.
 
-Folder management uses custom dialogs for naming folders and notes. Expand a folder to see its notes. Drag notes from the list or an expanded folder onto another folder or Unfiled; use a note’s Add to folder button or the editor’s folder selector when preferred. Deleting a folder keeps its notes in Unfiled by default. Select “Also delete notes in this folder and their summaries” in the confirmation dialog to remove its contents too. These choices work offline and sync when reconnected.
+Folder management uses custom dialogs for naming folders and notes. The home folder dropdown starts with a colored “＋ Add folder” action. Select a folder to filter the note list. Drag notes from the list onto another folder or Unfiled; use a note’s Add to folder button or the editor’s folder selector when preferred. Deleting a folder keeps its notes in Unfiled by default. Select “Also delete notes in this folder and their summaries” in the confirmation dialog to remove its contents too. These choices work offline and sync when reconnected.
 
 ## Expenses
 
@@ -66,3 +66,21 @@ People, initial expenses, and expense events are immutable owner-scoped records.
 Apply `npm run db:migrate` before starting this version against an existing database. The ordered migration runner preserves the initial migration checksum and adds the expense tables through `0001_expenses.sql`. No existing notes are rewritten.
 
 Expense browser acceptance checks: with the production preview running, use Node 24 and run `node scripts/expenses-browser-check.cjs`. It accepts the same `PLAYWRIGHT_MODULE` and `NOTES_PREVIEW_URL` settings as the Notes browser suite. Tests use browser-only API fixtures, not real account or payment data.
+
+## Loans
+
+Loans tracks single and shared INR loans with a separate loan-person list. Enter a name, type, lender, fixed/floating rate, principal, first EMI month and tenure. Choose calculated EMI or enter the lender’s EMI, then assign borrower shares as percentages totaling 100% or rupee amounts totaling the principal. For existing loans, enter the original loan details and full payment/rate history from the first EMI month.
+
+Record each person’s contribution against its EMI month and principal prepayments against their actual payment month. Floating loans support manual effective-month rate adjustments and optional reference repo rates; enter the applied lender rate rather than assuming a repo change is passed through automatically. History retains payments, rate adjustments and corrections. Void a mistaken payment/rate event with a reason, then add the replacement. Loan settings select whether prepayments keep EMI and reduce tenure, or recalculate EMI over the remaining original tenure. Settings recalculate the projection from the original history; actual contributions are unchanged.
+
+The monthly estimate charges interest on opening principal, allocates EMI contributions to accrued interest before principal, and applies principal prepayments after monthly interest. Unpaid interest carries forward without compounding. It excludes daily interest, fees and late penalties; compare with the lender’s statement for exact figures. Current-month interest is included. Forecasts assume the future EMI is fully paid, use the latest entered rates and show remaining interest and estimated payoff. Monetary amounts are stored as integer paise.
+
+Run `npm run db:migrate` before deploying this version to add `0002_loans.sql`. Loan people, loans and events have their own owner-scoped tables and participate in the existing offline sync. No live database migration is performed by the browser. Stale concurrent events are rejected for review rather than overwriting history.
+
+Run `node scripts/loans-browser-check.cjs` against the production preview with the same Playwright settings as the other browser checks. Unit tests cover EMI, custom shares, interest/principal allocation, partial payments, prepayments, rate changes and corrections. The isolated PostgreSQL tests cover loan sync, idempotent retries, concurrent event rejection and owner/person separation.
+
+## Agent documentation and local loan examples
+
+See [agent-artifacts/README.md](agent-artifacts/README.md) for detailed Notes, Expenses and Loans behavior, the implemented design system (fonts, sizes, colors, spacing and components), and a sample-data inventory.
+
+Run `npm run db:seed:loans` with Node 24+ to add seven clearly labeled fictional loans and full histories to the configured local `aj_notes_local` account. The command preserves existing rows, writes normal sync changes, and is safe to rerun without duplicates. It refuses remote hosts and other database names. See [the sample-loan guide](agent-artifacts/sample-loans.md) for coverage, snapshot dates and expected totals.

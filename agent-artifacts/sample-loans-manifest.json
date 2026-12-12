@@ -1,0 +1,212 @@
+{
+  "snapshotDate": "2026-12-12",
+  "completedHistoryThrough": "2026-11",
+  "fictionalRates": true,
+  "counts": {
+    "loanPeople": 3,
+    "loans": 7,
+    "loanEvents": 545,
+    "totalRecords": 555
+  },
+  "loans": [
+    {
+      "name": "Sample · Home · 25-year floating",
+      "type": "Home",
+      "interestType": "floating",
+      "annualRateAtStart": 9.25,
+      "tenureMonths": 300,
+      "startMonth": "2016-01",
+      "principalINR": 6000000,
+      "borrowers": 2,
+      "shareMode": "percent",
+      "emiMode": "calculated",
+      "prepaymentReduction": "tenure",
+      "eventCount": 273,
+      "paymentMonths": 131,
+      "rateResets": [
+        {
+          "month": "2017-04",
+          "annualRate": 8.65,
+          "referenceRepoRate": 6.25
+        },
+        {
+          "month": "2019-10",
+          "annualRate": 8.15,
+          "referenceRepoRate": 5.15
+        },
+        {
+          "month": "2020-07",
+          "annualRate": 7.1,
+          "referenceRepoRate": 4
+        },
+        {
+          "month": "2022-10",
+          "annualRate": 8.6,
+          "referenceRepoRate": 5.9
+        },
+        {
+          "month": "2023-04",
+          "annualRate": 9.1,
+          "referenceRepoRate": 6.5
+        },
+        {
+          "month": "2025-07",
+          "annualRate": 8.35,
+          "referenceRepoRate": 5.5
+        },
+        {
+          "month": "2026-04",
+          "annualRate": 7.95,
+          "referenceRepoRate": 5.25
+        }
+      ],
+      "prepaymentEvents": 4,
+      "outstandingPrincipalINR": 4141772.45,
+      "unpaidInterestINR": 27439.24,
+      "interestPaidINR": 4802498.95,
+      "principalPaidINR": 1858227.55
+    },
+    {
+      "name": "Sample · Education · 10-year fixed",
+      "type": "Education",
+      "interestType": "fixed",
+      "annualRateAtStart": 10.5,
+      "tenureMonths": 120,
+      "startMonth": "2018-01",
+      "principalINR": 800000,
+      "borrowers": 1,
+      "shareMode": "percent",
+      "emiMode": "manual",
+      "prepaymentReduction": "tenure",
+      "eventCount": 108,
+      "paymentMonths": 107,
+      "rateResets": [],
+      "prepaymentEvents": 1,
+      "outstandingPrincipalINR": 51941.85,
+      "unpaidInterestINR": 454.49,
+      "interestPaidINR": 453941.85,
+      "principalPaidINR": 748058.15
+    },
+    {
+      "name": "Sample · Car · Shared rupee shares",
+      "type": "Vehicle",
+      "interestType": "fixed",
+      "annualRateAtStart": 9.25,
+      "tenureMonths": 60,
+      "startMonth": "2024-01",
+      "principalINR": 1200000,
+      "borrowers": 2,
+      "shareMode": "amount",
+      "emiMode": "manual",
+      "prepaymentReduction": "emi",
+      "eventCount": 71,
+      "paymentMonths": 35,
+      "rateResets": [],
+      "prepaymentEvents": 1,
+      "outstandingPrincipalINR": 520916.38,
+      "unpaidInterestINR": 4015.4,
+      "interestPaidINR": 236725.47,
+      "principalPaidINR": 679083.62
+    },
+    {
+      "name": "Sample · Personal · 12-month paid off",
+      "type": "Personal",
+      "interestType": "fixed",
+      "annualRateAtStart": 11.5,
+      "tenureMonths": 12,
+      "startMonth": "2026-01",
+      "principalINR": 120000,
+      "borrowers": 1,
+      "shareMode": "percent",
+      "emiMode": "calculated",
+      "prepaymentReduction": "tenure",
+      "eventCount": 12,
+      "paymentMonths": 11,
+      "rateResets": [],
+      "prepaymentEvents": 1,
+      "outstandingPrincipalINR": 0,
+      "unpaidInterestINR": 0,
+      "interestPaidINR": 7069.34,
+      "principalPaidINR": 120000
+    },
+    {
+      "name": "Sample · Family · Six-month zero interest",
+      "type": "Family",
+      "interestType": "fixed",
+      "annualRateAtStart": 0,
+      "tenureMonths": 6,
+      "startMonth": "2026-06",
+      "principalINR": 60000,
+      "borrowers": 3,
+      "shareMode": "percent",
+      "emiMode": "calculated",
+      "prepaymentReduction": "tenure",
+      "eventCount": 18,
+      "paymentMonths": 6,
+      "rateResets": [],
+      "prepaymentEvents": 0,
+      "outstandingPrincipalINR": 0,
+      "unpaidInterestINR": 0,
+      "interestPaidINR": 0,
+      "principalPaidINR": 60000
+    },
+    {
+      "name": "Sample · Renovation · Rates and corrections",
+      "type": "Renovation",
+      "interestType": "floating",
+      "annualRateAtStart": 10,
+      "tenureMonths": 84,
+      "startMonth": "2023-01",
+      "principalINR": 1000000,
+      "borrowers": 1,
+      "shareMode": "percent",
+      "emiMode": "calculated",
+      "prepaymentReduction": "emi",
+      "eventCount": 52,
+      "paymentMonths": 46,
+      "rateResets": [
+        {
+          "month": "2024-01",
+          "annualRate": 11,
+          "referenceRepoRate": 6.5
+        },
+        {
+          "month": "2025-04",
+          "annualRate": 9.2,
+          "referenceRepoRate": 5.5
+        },
+        {
+          "month": "2026-01",
+          "annualRate": 8.75,
+          "referenceRepoRate": 5.25
+        }
+      ],
+      "prepaymentEvents": 1,
+      "outstandingPrincipalINR": 493574.38,
+      "unpaidInterestINR": 3598.98,
+      "interestPaidINR": 305900.73,
+      "principalPaidINR": 506425.62
+    },
+    {
+      "name": "Sample · Bridge · Active short term",
+      "type": "Family bridge",
+      "interestType": "fixed",
+      "annualRateAtStart": 0,
+      "tenureMonths": 18,
+      "startMonth": "2026-07",
+      "principalINR": 240000,
+      "borrowers": 2,
+      "shareMode": "amount",
+      "emiMode": "manual",
+      "prepaymentReduction": "tenure",
+      "eventCount": 11,
+      "paymentMonths": 6,
+      "rateResets": [],
+      "prepaymentEvents": 0,
+      "outstandingPrincipalINR": 156000,
+      "unpaidInterestINR": 0,
+      "interestPaidINR": 0,
+      "principalPaidINR": 84000
+    }
+  ]
+}

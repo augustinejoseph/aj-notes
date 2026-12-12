@@ -11,7 +11,8 @@
     "db:seed": "node scripts/seed-demo.mjs",
     "db:migrate": "node --import ./scripts/load-config.mjs scripts/migrate.mjs",
     "format": "prettier --write . --ignore-unknown",
-    "format:check": "prettier --check . --ignore-unknown"
+    "format:check": "prettier --check . --ignore-unknown",
+    "db:seed:loans": "node scripts/seed-loans.mjs"
   },
   "dependencies": {
     "@ajoseph/app-launcher": "file:vendor/ajoseph-app-launcher-0.1.5.tgz",

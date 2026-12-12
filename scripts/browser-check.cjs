@@ -17,6 +17,8 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       receipts = new Map(),
       jobs = new Map(),
       images = new Map();
+    const syncAttempts = [];
+    let failedMutationId = null;
     let failGeneration = true,
       failNext = false,
       holdNext = false,
@@ -74,6 +76,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       }
       if (url.pathname === "/api/sync" && req.method() === "POST") {
         const m = req.postDataJSON();
+        syncAttempts.push(m.id);
         const validated = mutationSchema.safeParse(m);
         if (!validated.success)
           return route.fulfill({
@@ -131,6 +134,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
           receipts.set(m.id, result);
         }
         if (failNext) {
+          failedMutationId = m.id;
           failNext = false;
           return route.abort("connectionreset");
         }
@@ -264,12 +268,25 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.getByText("Mermaid diagram", { exact: true }).click();
     await page
       .getByRole("textbox", { name: "Mermaid source", exact: true })
-      .waitFor();
+      .waitFor()
+      .catch(async (error) => {
+        await page.screenshot({
+          path: "/tmp/aj-notes-mermaid-failure.png",
+          fullPage: true,
+        });
+        console.log(
+          "Editor after diagram insertion:",
+          await page.locator("article").innerText(),
+        );
+        throw error;
+      });
     await page.getByAltText("Mermaid diagram", { exact: true }).waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -292,13 +309,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     assert.equal(images.size, 1);
     assert.match(JSON.stringify([...data.values()]), /An idea worth keeping/);
     console.log("Generating summary");
-    await page
-      .getByRole("button", { name: "✧ Summarize", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Summarize", exact: true }).click();
     await page.getByRole("alert").first().waitFor();
-    await page
-      .getByRole("button", { name: "✧ Summarize", exact: true })
-      .click();
+    await page.getByRole("button", { name: "Summarize", exact: true }).click();
     await page.getByRole("tab", { name: "Summary", exact: true }).waitFor();
     await page.getByText("Summary from fixture", { exact: true }).waitFor();
     assert.equal(
@@ -312,7 +325,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -347,10 +362,6 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     console.log("Reopening offline");
     await page.reload({ waitUntil: "domcontentloaded" });
     await page
-      .getByRole("button", { name: "Edited while offline", exact: false })
-      .first()
-      .click();
-    await page
       .getByRole("textbox", { name: "Note title", exact: true })
       .waitFor();
     assert.equal(
@@ -372,11 +383,12 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     failNext = true;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page.getByRole("alert").first().waitFor();
-    const receiptCount = receipts.size;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -395,10 +407,13 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
         );
         throw error;
       });
-    assert.equal(
-      receipts.size,
-      receiptCount,
-      "Retry should reuse the mutation receipt",
+    assert(
+      receipts.has(failedMutationId),
+      "The lost response must already have a receipt",
+    );
+    assert(
+      syncAttempts.filter((id) => id === failedMutationId).length >= 2,
+      "Retry should resend the same mutation ID",
     );
     assert.equal(
       [...data.values()].find((r) => r.kind === "notes").data.title,
@@ -449,7 +464,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor();
     assert.equal(
       [...data.values()].find((r) => r.kind === "notes").data.title,
@@ -478,7 +495,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor({ timeout: 30000 })
       .catch(async (error) => {
         console.log("Visible page:", await page.locator("body").innerText());
@@ -588,7 +607,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor();
     assert.equal(
       images.size,
@@ -743,7 +764,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor();
     assert.equal(
       [...data.values()].filter((r) => r.kind === "notes" && !r.deleted).length,
@@ -763,7 +786,9 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await page
       .getByRole("status")
-      .filter({ hasText: "All notes, expenses and images available offline" })
+      .filter({
+        hasText: "All notes, expenses, loans and images available offline",
+      })
       .waitFor();
     assert.equal(
       data.get(remoteEdit.id).data.title,
@@ -864,9 +889,13 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     await confirmation
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
+    await page.locator(".note-list").waitFor();
     await page
-      .getByRole("textbox", { name: "Note title", exact: true })
-      .waitFor();
+      .getByRole("combobox", { name: "Filter by folder", exact: true })
+      .click();
+    await page
+      .getByRole("option", { name: "All folders", exact: true })
+      .click();
     await page
       .getByRole("button", {
         name: "Delete Edit from another device",
@@ -877,9 +906,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .getByRole("heading", { name: "Delete note?", exact: true })
       .waitFor();
     await page.keyboard.press("Escape");
-    await page
-      .getByRole("textbox", { name: "Note title", exact: true })
-      .waitFor();
+    await page.locator(".note-list").waitFor();
     await page
       .getByRole("button", {
         name: "Delete Edit from another device",

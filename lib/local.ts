@@ -1,4 +1,5 @@
 "use client";
+import { isLoanKind, validateLoanRecord } from "./loans";
 import { openDB, deleteDB, type IDBPDatabase } from "idb";
 import {
   appendEvent,
@@ -109,7 +110,13 @@ export async function save(
 // Financial records are append-only; commit related records and their outbox together.
 export async function saveFinancial(
   items: {
-    kind: "people" | "expenses" | "expense_events";
+    kind:
+      | "people"
+      | "expenses"
+      | "expense_events"
+      | "loan_people"
+      | "loans"
+      | "loan_events";
     id: string;
     data: Data;
   }[],
@@ -132,48 +139,52 @@ export async function saveFinancial(
         throw new Error("Financial records cannot be overwritten");
       }
       try {
-        const schema =
-          item.kind === "people"
-            ? personSchema
-            : item.kind === "expenses"
-              ? expenseSchema
-              : eventSchema;
-        schema.parse(item.data);
-        if (
-          item.kind === "people" &&
-          rows.some(
-            (r) =>
-              r.kind === "people" &&
-              !r.data.syncError &&
-              String(r.data.name).trim().toLowerCase() ===
-                String(item.data.name).trim().toLowerCase(),
+        if (isLoanKind(item.kind)) {
+          validateLoanRecord(item.kind, item.id, item.data, rows);
+        } else {
+          const schema =
+            item.kind === "people"
+              ? personSchema
+              : item.kind === "expenses"
+                ? expenseSchema
+                : eventSchema;
+          schema.parse(item.data);
+          if (
+            item.kind === "people" &&
+            rows.some(
+              (r) =>
+                r.kind === "people" &&
+                !r.data.syncError &&
+                String(r.data.name).trim().toLowerCase() ===
+                  String(item.data.name).trim().toLowerCase(),
+            )
           )
-        )
-          throw new Error(
-            "This person already exists. Select the saved person.",
-          );
-        const personId =
-          item.kind === "expenses"
-            ? item.data.personId
-            : item.kind === "expense_events" &&
-                (item.data.action as ExpenseAction).type === "edit"
-              ? (item.data.action as Extract<ExpenseAction, { type: "edit" }>)
-                  .details.personId
-              : null;
-        if (
-          personId &&
-          !rows.some(
-            (r) =>
-              r.kind === "people" && r.id === personId && !r.data.syncError,
+            throw new Error(
+              "This person already exists. Select the saved person.",
+            );
+          const personId =
+            item.kind === "expenses"
+              ? item.data.personId
+              : item.kind === "expense_events" &&
+                  (item.data.action as ExpenseAction).type === "edit"
+                ? (item.data.action as Extract<ExpenseAction, { type: "edit" }>)
+                    .details.personId
+                : null;
+          if (
+            personId &&
+            !rows.some(
+              (r) =>
+                r.kind === "people" && r.id === personId && !r.data.syncError,
+            )
           )
-        )
-          throw new Error("Select a saved person");
-        if (item.kind === "expense_events") {
-          const state = expenseStates(rows).find(
-            (s) => s.id === item.data.entryId,
-          );
-          if (!state) throw new Error("Expense unavailable");
-          appendEvent(state, item.id, item.data);
+            throw new Error("Select a saved person");
+          if (item.kind === "expense_events") {
+            const state = expenseStates(rows).find(
+              (s) => s.id === item.data.entryId,
+            );
+            if (!state) throw new Error("Expense unavailable");
+            appendEvent(state, item.id, item.data);
+          }
         }
         const row: RecordRow = { ...item, revision: 0, deleted: false };
         rows.push(row);

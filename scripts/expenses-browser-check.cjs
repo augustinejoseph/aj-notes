@@ -87,26 +87,27 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
     );
     await menu.click();
     await page.mouse.click(500, 400);
-    assert.equal(await page.getByRole("dialog").count(), 0);
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await menu.click();
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Expenses", exact: true })
       .click();
     await page.waitForURL("**/expenses");
-    assert.equal(await page.getByRole("dialog").count(), 0);
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     const popup = page.getByRole("dialog");
     async function save() {
       await popup.getByRole("button", { name: "Save", exact: true }).click();
       await page.locator(".expense-form").waitFor({ state: "detached" });
     }
     async function sync() {
+      console.log("Syncing expenses");
       await page.getByRole("button", { name: "Sync", exact: true }).click();
       await page
         .getByRole("status")
         .filter({
           hasText:
-            /All notes, expenses and images available offline|expense changes need review/,
+            /All notes, expenses, loans and images available offline|changes need review/,
         })
         .waitFor();
     }
@@ -116,6 +117,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
         .click();
     }
     async function open(reason = "Dinner") {
+      console.log("Opening expense:", reason);
       await page.locator(".expense-row").filter({ hasText: reason }).click();
     }
     async function repay(amount, label = "Receive repayment") {
@@ -145,6 +147,11 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       1,
     );
     await open();
+    await page.waitForURL(/\/expenses\/[^/]+$/);
+    const expenseUrl = page.url();
+    await page.reload();
+    await page.locator(".expense-detail").waitFor();
+    assert.equal(page.url(), expenseUrl);
     await repay("250");
     await popup
       .locator(".repayment-progress")
@@ -365,7 +372,7 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       .click();
     await page.getByRole("group", { name: "Folders", exact: true }).waitFor();
     await page.locator(".folder-name").filter({ hasText: "Projects" }).click();
-    await page.waitForURL(origin + "/");
+    await page.waitForURL(origin + "/notes");
     assert.equal(await page.locator(".note-row").count(), 0);
     await page
       .getByRole("combobox", { name: "Filter by folder", exact: true })

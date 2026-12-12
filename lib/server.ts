@@ -1,3 +1,4 @@
+import { isLoanKind, validateLoanRecord } from "./loans";
 import {
   appendEvent,
   expenseStates,
@@ -58,14 +59,28 @@ export async function mutate(owner: string, m: Mutation) {
     if (receipt)
       return receipt.result as { rows: RecordRow[]; conflict: boolean };
     const current = await read(tx, owner, m.kind, m.entityId);
-    if (["people", "expenses", "expense_events"].includes(m.kind)) {
+    if (
+      ["people", "expenses", "expense_events"].includes(m.kind) ||
+      isLoanKind(m.kind)
+    ) {
       let rejection = "";
       try {
         if (current || m.deleted || m.baseRevision !== 0)
           throw new Error(
             "Financial history is immutable. Add a correction event instead.",
           );
-        if (m.kind === "people") {
+        if (isLoanKind(m.kind)) {
+          const people =
+            await tx`SELECT * FROM loan_people WHERE owner=${owner}`;
+          const loans = await tx`SELECT * FROM loans WHERE owner=${owner}`;
+          const events =
+            await tx`SELECT * FROM loan_events WHERE owner=${owner}`;
+          validateLoanRecord(m.kind, m.entityId, m.data, [
+            ...people.map((r) => shape("loan_people", r)),
+            ...loans.map((r) => shape("loans", r)),
+            ...events.map((r) => shape("loan_events", r)),
+          ]);
+        } else if (m.kind === "people") {
           const person = personSchema.parse(m.data);
           const duplicate =
             await tx`SELECT id FROM people WHERE owner=${owner} AND lower(btrim(data->>'name'))=lower(${person.name})`;

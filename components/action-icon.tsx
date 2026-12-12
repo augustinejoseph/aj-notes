@@ -2,6 +2,11 @@ export function ActionIcon({
   name,
 }: {
   name:
+    | "loan"
+    | "person"
+    | "principal"
+    | "interest"
+    | "calendar"
     | "settings"
     | "logout"
     | "sync"
@@ -27,7 +32,31 @@ export function ActionIcon({
       strokeLinejoin="round"
       aria-hidden="true"
     >
-      {name === "back" ? (
+      {name === "loan" ? (
+        <>
+          <path d="m3 9 9-6 9 6M3 21h18M5 10v8M10 10v8M15 10v8M20 10v8" />
+        </>
+      ) : name === "person" ? (
+        <>
+          <circle cx="12" cy="7" r="4" />
+          <path d="M4 21v-2a8 8 0 0 1 16 0v2" />
+        </>
+      ) : name === "principal" ? (
+        <>
+          <path d="M4 5h16v14H4zM8 15l3-4 3 2 3-5" />
+        </>
+      ) : name === "interest" ? (
+        <>
+          <path d="m6 18 12-12" />
+          <circle cx="7" cy="7" r="3" />
+          <circle cx="17" cy="17" r="3" />
+        </>
+      ) : name === "calendar" ? (
+        <>
+          <rect x="3" y="5" width="18" height="16" rx="2" />
+          <path d="M7 3v4M17 3v4M3 11h18M8 16h3" />
+        </>
+      ) : name === "back" ? (
         <path d="m12 5-7 7 7 7M5 12h15" />
       ) : name === "undo" ? (
         <path d="m9 5-5 5 5 5M4 10h10a6 6 0 0 1 0 12" />

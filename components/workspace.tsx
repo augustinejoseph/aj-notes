@@ -1,4 +1,5 @@
 "use client";
+import { swipeSection } from "@/lib/workspace-swipe";
 import { hapticFeedback } from "@/lib/haptics";
 import { Dropdown } from "./dropdown";
 import { useEffect, useState, useRef, useCallback } from "react";
@@ -6,6 +7,7 @@ import dynamic from "next/dynamic";
 import { MantineProvider, Popover } from "@mantine/core";
 import { usePathname } from "next/navigation";
 import Expenses from "./expenses";
+import Loans from "./loans";
 import { Modal } from "./modal";
 import { ActionIcon } from "./action-icon";
 import { InputDialog } from "./input-dialog";
@@ -18,6 +20,7 @@ import { TrashIcon } from "./trash-icon";
 import { prepareOfflineShell } from "@/lib/offline-shell";
 import {
   defaults,
+  hasNoteContent,
   plainText,
   noteTitle,
   type RecordRow,
@@ -58,6 +61,8 @@ export default function Workspace() {
     [busy, setBusy] = useState(false),
     [count, setCount] = useState(0);
   const [creatingNote, setCreatingNote] = useState(false);
+  const [draft, setDraft] = useState<RecordRow | null>(null);
+  const draftId = useRef<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [folderMenu, setFolderMenu] = useState(false);
   const [account, setAccount] = useState<{ name?: string; email?: string }>({});
@@ -74,15 +79,35 @@ export default function Workspace() {
     return () =>
       document.removeEventListener("click", feedback, { capture: true });
   }, []);
-  const pathname = usePathname();
+  const route = usePathname();
+  const [pathname, setPathname] = useState(route);
+  useEffect(() => {
+    // Read the browser URL for cached offline shells and native back/forward navigation.
+    const update = () => setPathname(window.location.pathname);
+    update();
+    window.addEventListener("popstate", update);
+    return () => window.removeEventListener("popstate", update);
+  }, [route]);
   const active = pathname.startsWith("/notes/") ? pathname.split("/")[2] : null;
   const showSettings = pathname === "/settings";
-  const showExpenses = pathname === "/expenses";
+  const showExpenses =
+    pathname === "/expenses" || pathname.startsWith("/expenses/");
+  const showLoans = pathname === "/loans" || pathname.startsWith("/loans/");
+  const selectedLoan = showLoans ? pathname.split("/")[2] || null : null;
+  const selectedExpense = showExpenses ? pathname.split("/")[2] || null : null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     setMenuOpen(false);
     setFolderMenu(false);
   }, [pathname]);
+  useEffect(() => {
+    if (draftId.current && active !== draftId.current) {
+      if (lastNote.current === draftId.current) lastNote.current = null;
+      draftId.current = null;
+      setDraft(null);
+    }
+  }, [active]);
   const lastNote = useRef<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
     title: string;
@@ -95,13 +120,11 @@ export default function Workspace() {
     ComponentProps<typeof InputDialog>,
     "close"
   > | null>(null);
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   function moveNote(row: RecordRow, folderId: string | null) {
     const data = latest.current.get(row.id) || row.data;
     if (data.folderId === folderId) return;
     edit(row, { ...data, folderId });
-    if (folderId) setExpanded((old) => new Set([...old, folderId]));
   }
   function dragNote(e: DragEvent, id: string) {
     e.dataTransfer.setData("application/x-aj-note", id);
@@ -153,12 +176,13 @@ export default function Workspace() {
   function navigate(path: string) {
     setMenuOpen(false);
     window.history.pushState(null, "", path);
+    setPathname(path);
   }
   function setActive(id: string | null) {
-    navigate(id ? `/notes/${id}` : "/");
+    navigate(id ? `/notes/${id}` : "/notes");
   }
   function closeSettings() {
-    navigate(lastNote.current ? `/notes/${lastNote.current}` : "/");
+    navigate(lastNote.current ? `/notes/${lastNote.current}` : "/notes");
   }
   useEffect(() => {
     if (active) lastNote.current = active;
@@ -170,8 +194,11 @@ export default function Workspace() {
     latest = useRef(new Map<string, Data>());
   const reload = useCallback(async () => {
     try {
-      await writes.current;
+      const pendingWrites = writes.current;
+      await pendingWrites;
       const stored = await local.records();
+      // A read started before a newer edit must not replace that edit in the editor.
+      if (writes.current !== pendingWrites) return;
       latest.current = new Map(stored.map((row) => [row.id, row.data]));
       setRows(stored);
       setCount(await local.pending());
@@ -201,11 +228,11 @@ export default function Workspace() {
       ).length;
       setStatus(
         reviewCount
-          ? `Synced · ${reviewCount} expense changes need review`
+          ? `Synced · ${reviewCount} changes need review`
           : (await local.pending()) > 0
             ? "Saved locally · more changes awaiting sync"
             : shellReady.current
-              ? "All notes, expenses and images available offline"
+              ? "All notes, expenses, loans and images available offline"
               : "Data synced · offline download incomplete; use Sync to retry",
       );
       setError("");
@@ -301,7 +328,9 @@ export default function Workspace() {
   }, [ready, doSync]);
   const notes = rows.filter((r) => r.kind === "notes" && !r.deleted),
     folders = rows.filter((r) => r.kind === "folders" && !r.deleted);
-  const note = notes.find((r) => r.id === active);
+  const note =
+    notes.find((r) => r.id === active) ||
+    (draft?.id === active ? draft : undefined);
   const versions = rows
     .filter(
       (r) => r.kind === "summaries" && !r.deleted && r.data.noteId === active,
@@ -326,8 +355,23 @@ export default function Workspace() {
   );
   function edit(row: RecordRow, data: Data, deleted = false) {
     latest.current.set(row.id, data);
+    if (draftId.current === row.id) {
+      if (deleted) {
+        draftId.current = null;
+        setDraft(null);
+        return;
+      }
+      if (!hasNoteContent(data)) {
+        setDraft({ ...row, data });
+        return;
+      }
+      draftId.current = null;
+      setDraft(null);
+    }
     setRows((old) =>
-      old.map((r) => (r.id === row.id ? { ...r, data, deleted } : r)),
+      old.some((r) => r.id === row.id)
+        ? old.map((r) => (r.id === row.id ? { ...r, data, deleted } : r))
+        : [...old, { ...row, data, deleted }],
     );
     setStatus("Saving on this device…");
     writes.current = writes.current
@@ -365,19 +409,25 @@ export default function Workspace() {
     try {
       await run(async () => {
         const id = crypto.randomUUID();
-        await local.save("notes", id, {
-          title: "",
-          folderId,
-          document: [],
-          schemaVersion: 1,
-          currentSummaryId: null,
-        });
-        await reload();
-        setStatus("Saved on this device · awaiting sync");
+        const row: RecordRow = {
+          id,
+          kind: "notes",
+          revision: 0,
+          deleted: false,
+          data: {
+            title: "",
+            folderId,
+            document: [],
+            schemaVersion: 1,
+            currentSummaryId: null,
+          },
+        };
+        draftId.current = id;
+        setDraft(row);
+        setStatus("New note · not saved until it has content");
         setActive(id);
         setTab("original");
         setHistory(null);
-        if (folderId) setExpanded((old) => new Set([...old, folderId]));
       });
     } finally {
       setCreatingNote(false);
@@ -387,6 +437,7 @@ export default function Workspace() {
     if (!note) return;
     setBusy(true);
     await run(async () => {
+      if (draftId.current === note.id) return;
       await local.generate(note, setStatus);
       setTab("summary");
       setHistory(null);
@@ -484,9 +535,47 @@ export default function Workspace() {
     );
   return (
     <div
-      className={`shell tidy-shell ${showExpenses || showSettings ? "single-section" : ""} ${active ? "has-active-note" : ""}`}
+      onTouchStart={(event) => {
+        swipeStart.current = null;
+        if (
+          active ||
+          showLoans ||
+          showSettings ||
+          menuOpen ||
+          inputDialog ||
+          confirmation ||
+          event.touches.length !== 1
+        )
+          return;
+        if (
+          event.target instanceof Element &&
+          event.target.closest(
+            'dialog, table, input, textarea, select, button, a, [role="dialog"], [role="combobox"], [contenteditable="true"]',
+          )
+        )
+          return;
+        const touch = event.touches[0];
+        swipeStart.current = { x: touch.clientX, y: touch.clientY };
+      }}
+      onTouchCancel={() => {
+        swipeStart.current = null;
+      }}
+      onTouchEnd={(event) => {
+        const start = swipeStart.current;
+        swipeStart.current = null;
+        if (!start || event.touches.length || !event.changedTouches.length)
+          return;
+        const touch = event.changedTouches[0];
+        const path = swipeSection(
+          start,
+          { x: touch.clientX, y: touch.clientY },
+          showExpenses,
+        );
+        if (path) navigate(path);
+      }}
+      className={`shell tidy-shell ${showExpenses || showLoans || showSettings ? "single-section" : ""} ${active ? "has-active-note" : ""}`}
     >
-      {!active && (
+      {!active && !(showLoans && selectedLoan) && (
         <>
           <header className="workspace-header">
             <button
@@ -499,13 +588,19 @@ export default function Workspace() {
             </button>
             <a
               className="header-brand"
-              href="/"
+              href="/notes"
               onClick={(e) => {
                 e.preventDefault();
                 setActive(null);
               }}
             >
-              {showExpenses ? "Expenses" : showSettings ? "Settings" : "Notes"}
+              {showExpenses
+                ? "Expenses"
+                : showLoans
+                  ? "Loans"
+                  : showSettings
+                    ? "Settings"
+                    : "Notes"}
             </a>
             <div
               className="workspace-tools"
@@ -537,8 +632,12 @@ export default function Workspace() {
           </header>
           <nav className="workspace-switch" aria-label="Workspace sections">
             <button
-              aria-current={!showExpenses && !showSettings ? "page" : undefined}
-              onClick={() => navigate("/")}
+              aria-current={
+                !showExpenses && !showLoans && !showSettings
+                  ? "page"
+                  : undefined
+              }
+              onClick={() => navigate("/notes")}
             >
               Notes
             </button>
@@ -548,10 +647,16 @@ export default function Workspace() {
             >
               Expenses
             </button>
+            <button
+              aria-current={showLoans ? "page" : undefined}
+              onClick={() => navigate("/loans")}
+            >
+              Loans
+            </button>
           </nav>
         </>
       )}
-      {!active && !showExpenses && !showSettings && (
+      {!active && !showExpenses && !showLoans && !showSettings && (
         <button
           className="floating-add"
           aria-label="New note"
@@ -566,9 +671,20 @@ export default function Workspace() {
         {rows.some((r) => r.data.syncError && !r.data.rejectionDismissed) && (
           <button
             className="review-expenses"
-            onClick={() => navigate("/expenses")}
+            onClick={() =>
+              navigate(
+                rows.some(
+                  (r) =>
+                    r.kind.startsWith("loan") &&
+                    r.data.syncError &&
+                    !r.data.rejectionDismissed,
+                )
+                  ? "/loans"
+                  : "/expenses",
+              )
+            }
           >
-            Review rejected expense changes →
+            Review rejected changes →
           </button>
         )}
         <div className="sync-status sr-only" role="status">
@@ -591,20 +707,34 @@ export default function Workspace() {
       >
         <nav aria-label="Main navigation">
           <button
-            className={!showExpenses && !showSettings ? "selected" : ""}
-            onClick={() => navigate("/")}
+            className={
+              !showExpenses && !showLoans && !showSettings ? "selected" : ""
+            }
+            onClick={() => navigate("/notes")}
           >
             <span className="drawer-icon">
               <NotesIcon />
             </span>{" "}
             Notes
           </button>
+          <button
+            className={showExpenses ? "selected" : ""}
+            onClick={() => navigate("/expenses")}
+          >
+            <ActionIcon name="expense" /> Expenses
+          </button>
+          <button
+            className={showLoans ? "selected" : ""}
+            onClick={() => navigate("/loans")}
+          >
+            <ActionIcon name="loan" /> Loans
+          </button>
           <div className="drawer-folders" role="group" aria-label="Folders">
             <button
               className={folder === "all" ? "selected" : ""}
               onClick={() => {
                 setFolder("all");
-                navigate("/");
+                navigate("/notes");
               }}
             >
               All <span>{notes.length}</span>
@@ -614,7 +744,7 @@ export default function Workspace() {
               {...dropProps("unfiled")}
               onClick={() => {
                 setFolder("unfiled");
-                navigate("/");
+                navigate("/notes");
               }}
             >
               Unfiled
@@ -634,7 +764,6 @@ export default function Workspace() {
                       await local.save("folders", id, { title });
                       await reload();
                       setStatus("Saved on this device · awaiting sync");
-                      setExpanded((old) => new Set([...old, id]));
                     },
                   })
                 }
@@ -650,67 +779,18 @@ export default function Workspace() {
               >
                 <div className="folder">
                   <button
-                    className="folder-toggle"
-                    aria-label={`${expanded.has(f.id) ? "Collapse" : "Expand"} ${f.data.title}`}
-                    aria-expanded={expanded.has(f.id)}
-                    aria-controls={`folder-${f.id}`}
-                    onClick={() =>
-                      setExpanded((old) => {
-                        const next = new Set(old);
-                        if (next.has(f.id)) next.delete(f.id);
-                        else next.add(f.id);
-                        return next;
-                      })
-                    }
-                  >
-                    {expanded.has(f.id) ? "▾" : "▸"}
-                  </button>
-                  <button
                     className={`folder-name ${folder === f.id ? "selected" : ""}`}
                     onClick={() => {
                       setFolder(f.id);
-                      navigate("/");
+                      navigate("/notes");
                     }}
                   >
                     <ActionIcon name="folder" /> {f.data.title}
                   </button>
                 </div>
-                <div
-                  id={`folder-${f.id}`}
-                  className="folder-notes"
-                  hidden={!expanded.has(f.id)}
-                >
-                  {notes
-                    .filter((n) => n.data.folderId === f.id)
-                    .map((n) => (
-                      <button
-                        key={n.id}
-                        className={active === n.id ? "selected" : ""}
-                        draggable
-                        onDragStart={(e) => dragNote(e, n.id)}
-                        onDragEnd={() => setDropTarget(null)}
-                        onClick={() => {
-                          setActive(n.id);
-                          setTab("original");
-                          setHistory(null);
-                        }}
-                      >
-                        {noteTitle(n.data)}
-                      </button>
-                    ))}
-                  {!notes.some((n) => n.data.folderId === f.id) && (
-                    <small>No notes. Drop a note here.</small>
-                  )}
-                </div>
               </div>
             ))}
           </div>
-          <button
-            className={showExpenses ? "selected" : ""}
-            onClick={() => navigate("/expenses")}
-          >
-            <ActionIcon name="expense" /> Expenses
-          </button>
           <hr />
           <button onClick={() => navigate("/settings")}>
             <ActionIcon name="settings" /> Settings
@@ -736,7 +816,7 @@ export default function Workspace() {
           </button>
         </div>
       </Modal>
-      {!showExpenses && !showSettings && (
+      {!showExpenses && !showLoans && !showSettings && (
         <div className="notes-panel">
           <div className="notes-filters">
             <input
@@ -748,6 +828,23 @@ export default function Workspace() {
             <div className="folder-picker">
               <Dropdown
                 aria-label="Filter by folder"
+                action={{
+                  label: "＋ Add folder",
+                  onClick: () =>
+                    setInputDialog({
+                      title: "New folder",
+                      label: "Folder name",
+                      maxLength: 200,
+                      action: async (title) => {
+                        await writes.current;
+                        const id = crypto.randomUUID();
+                        await local.save("folders", id, { title });
+                        await reload();
+                        setFolder(id);
+                        setStatus("Saved on this device · awaiting sync");
+                      },
+                    }),
+                }}
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
               >
@@ -817,13 +914,25 @@ export default function Workspace() {
         </div>
       )}
       <main className="main">
-        {!showExpenses && !showSettings && active && !note && (
+        {!showExpenses && !showLoans && !showSettings && active && !note && (
           <button className="notes-back" onClick={() => setActive(null)}>
             ← Notes
           </button>
         )}
         {showExpenses ? (
-          <Expenses rows={rows} reload={reload} />
+          <Expenses
+            rows={rows}
+            reload={reload}
+            selected={selectedExpense}
+            setSelected={(id) => navigate(id ? `/expenses/${id}` : "/expenses")}
+          />
+        ) : showLoans ? (
+          <Loans
+            rows={rows}
+            reload={reload}
+            selected={selectedLoan}
+            setSelected={(id) => navigate(id ? `/loans/${id}` : "/loans")}
+          />
         ) : showSettings ? (
           <Settings
             data={settings}
@@ -937,7 +1046,7 @@ export default function Workspace() {
                 <button
                   aria-label={busy ? "Summarizing" : "Summarize"}
                   title="Summarize"
-                  disabled={busy}
+                  disabled={busy || draftId.current === note.id}
                   onClick={() => void summarize()}
                 >
                   <span aria-hidden="true">✧</span>

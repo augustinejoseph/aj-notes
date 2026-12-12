@@ -104,28 +104,11 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
                 revision: child.revision + 1,
                 deleted: m.data.deleteNotes === true,
                 data: m.data.deleteNotes
-                  ? {}
+                  ? child.data
                   : { ...child.data, folderId: null },
               };
               data.set(child.id, updated);
               changes.push({ seq: changes.length + 1, payload: updated });
-              if (m.data.deleteNotes)
-                for (const summary of data.values()) {
-                  if (
-                    summary.kind === "summaries" &&
-                    summary.data.noteId === child.id &&
-                    !summary.deleted
-                  ) {
-                    const removed = {
-                      ...summary,
-                      revision: summary.revision + 1,
-                      deleted: true,
-                      data: { noteId: child.id },
-                    };
-                    data.set(summary.id, removed);
-                    changes.push({ seq: changes.length + 1, payload: removed });
-                  }
-                }
             }
           }
 
@@ -305,14 +288,23 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
         );
         throw error;
       });
-    assert.equal(data.size, 1);
+    assert.equal(
+      [...data.values()].filter((r) => r.kind === "notes").length,
+      1,
+    );
     assert.equal(images.size, 1);
     assert.match(JSON.stringify([...data.values()]), /An idea worth keeping/);
     console.log("Generating summary");
+    await page
+      .getByRole("button", { name: "Note actions", exact: true })
+      .click();
     await page.getByRole("button", { name: "Summarize", exact: true }).click();
     await page.getByRole("alert").first().waitFor();
+    await page
+      .getByRole("button", { name: "Note actions", exact: true })
+      .click();
     await page.getByRole("button", { name: "Summarize", exact: true }).click();
-    await page.getByRole("tab", { name: "Summary", exact: true }).waitFor();
+
     await page.getByText("Summary from fixture", { exact: true }).waitFor();
     assert.equal(
       jobs.size,
@@ -350,7 +342,12 @@ const origin = process.env.NOTES_PREVIEW_URL || "http://localhost:3003";
       JSON.stringify([...data.values()].filter((r) => r.kind === "summaries")),
       /manual tweak/,
     );
-    await page.getByRole("tab", { name: "Original", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Note actions", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "View original", exact: true })
+      .click();
     await context.setOffline(true);
     await page
       .getByRole("textbox", { name: "Note title", exact: true })

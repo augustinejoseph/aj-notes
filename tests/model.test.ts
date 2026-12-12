@@ -5,6 +5,8 @@ import {
   plainText,
   noteTitle,
   sameDocument,
+  noteContentChanged,
+  noteVersion,
   validateDocument,
   type RecordRow,
   type Mutation,
@@ -242,4 +244,94 @@ it("recognizes synced documents regardless of JSON property order", () => {
     ),
   ).toBe(false);
   expect(sameDocument([], document)).toBe(false);
+});
+
+describe("note protection and recovery", () => {
+  it("requires a separate unlock before deletion, even if the delete payload clears the lock", () => {
+    expect(() =>
+      applyMutation(
+        { ...row, data: { ...row.data, locked: true } },
+        { ...mutation, deleted: true, data: { locked: false } },
+        () => copyId,
+      ),
+    ).toThrow(/Unlock/);
+  });
+  it("allows edits but preserves a lock against stale uploads", () => {
+    const locked = { ...row, data: { ...row.data, locked: true } };
+    const result = applyMutation(
+      locked,
+      {
+        ...mutation,
+        baseRevision: 1,
+        data: { ...mutation.data, locked: false },
+      },
+      () => copyId,
+    );
+    expect(result.row.data.locked).toBe(true);
+    expect(result.row.data.title).toBe("Local edit");
+    const unlocked = applyMutation(
+      result.row,
+      {
+        ...mutation,
+        baseRevision: result.row.revision,
+        data: { ...result.row.data, locked: false },
+      },
+      () => copyId,
+    ).row;
+    expect(unlocked.data.locked).toBe(false);
+    expect(
+      applyMutation(
+        unlocked,
+        { ...mutation, baseRevision: unlocked.revision, deleted: true },
+        () => copyId,
+      ).row.deleted,
+    ).toBe(true);
+  });
+  it("retains deleted content and restores the same note", () => {
+    const trashed = applyMutation(
+      row,
+      { ...mutation, deleted: true, data: {} },
+      () => copyId,
+    ).row;
+    expect(trashed.data).toEqual(row.data);
+    const restored = applyMutation(
+      trashed,
+      { ...mutation, baseRevision: trashed.revision, data: trashed.data },
+      () => copyId,
+    ).row;
+    expect(restored.id).toBe(row.id);
+    expect(restored.deleted).toBe(false);
+    expect(restored.data.document).toEqual(row.data.document);
+  });
+  it("captures the full previous document including removed rows without copying nested history", () => {
+    const version = noteVersion(row);
+    expect(version.kind).toBe("note_versions");
+    expect(version.data.noteId).toBe(row.id);
+    expect(version.data.document).toEqual(row.data.document);
+    expect(noteContentChanged(row.data, mutation.data)).toBe(true);
+    expect(
+      noteContentChanged(row.data, {
+        ...row.data,
+        locked: true,
+        folderId: copyId,
+      }),
+    ).toBe(false);
+    expect(
+      mutationSchema.safeParse({
+        ...mutation,
+        kind: version.kind,
+        entityId: version.id,
+        baseRevision: 0,
+        data: version.data,
+      }).success,
+    ).toBe(true);
+    expect(
+      mutationSchema.safeParse({
+        ...mutation,
+        kind: version.kind,
+        baseRevision: 0,
+        data: { ...version.data, document: [{ type: "script" }] },
+      }).success,
+    ).toBe(false);
+  });
 });

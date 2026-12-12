@@ -55,8 +55,16 @@ Conflicting live-note edits retain the note ID and keep displaced content under 
 
 ## Components and visual requirements
 
-Use the shared shell, dropdown and dialogs. Note cards are white, thin-bordered, 12px rounded, at least 190px high, with a 15px semibold title, 13px excerpt and 11px folder footer. Reserve the footer for move/delete controls. The editor uses a sticky 64px header, 22px title (18px on phone), Original/Summary tabs and a centered writing measure up to 1050px. Use the bottom toolbar rather than introducing a second floating formatting system.
+Use the shared shell, dropdown and dialogs. Note cards are white, thin-bordered, 12px rounded, at least 190px high, with a 15px semibold title, 13px excerpt and 11px folder footer. Reserve the footer for move controls. The editor uses a sticky 64px header, 22px title (18px on phone), a three-dot actions menu beside the folder button and a centered writing measure up to 1050px. Use the bottom toolbar rather than introducing a second floating formatting system.
 
 ## Checks
 
 Run `npm run typecheck`, relevant model tests and `node scripts/browser-check.cjs` with the documented Playwright environment. `scripts/loans-browser-check.cjs` additionally checks blank/title-only notes, the first folder action and section swipes. Validate whitespace-only drafts, image-only notes, cleared saved notes, interrupted saves, offline reload, summary errors, lost responses, edits during sync, conflict restoration and confirmation cancellation.
+
+## Protection and recovery
+
+The editor three-dot menu contains View summary/View original, Summarize, Edit history, Lock/Unlock and Delete. Locked notes remain editable and sync their lock; deletion requires a separate unlock. Folder deletion is rejected if any live child is locked.
+
+Delete moves notes to Trash in the navigation drawer. Trash restoration retains the note identity, body, summaries and edit history, and uses Unfiled when its folder no longer exists. Previously erased tombstone content cannot be recovered.
+
+Leaving a changed note (including navigating back or closing the tab) checkpoints its current full document as an immutable `note_versions` record. Autosaves and server sync do not create versions. A durable dirty marker finishes interrupted tab-close checkpoints on reopening. Edit history previews full documents and restores a version from a previous writing session. Versions begin with this update and have no automatic expiry. Apply `npm run db:migrate` to create the history table before running the updated app.

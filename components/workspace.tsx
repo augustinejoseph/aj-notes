@@ -65,6 +65,10 @@ export default function Workspace() {
   const draftId = useRef<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [folderMenu, setFolderMenu] = useState(false);
+  const [noteMenu, setNoteMenu] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [previewVersion, setPreviewVersion] = useState<string | null>(null);
   const [account, setAccount] = useState<{ name?: string; email?: string }>({});
   useEffect(() => {
     function feedback(event: MouseEvent) {
@@ -100,6 +104,8 @@ export default function Workspace() {
   useEffect(() => {
     setMenuOpen(false);
     setFolderMenu(false);
+    setNoteMenu(false);
+    setHistoryOpen(false);
   }, [pathname]);
   useEffect(() => {
     if (draftId.current && active !== draftId.current) {
@@ -192,6 +198,22 @@ export default function Workspace() {
     alive = useRef(true),
     writes = useRef(Promise.resolve()),
     latest = useRef(new Map<string, Data>());
+  useEffect(() => {
+    if (!active || !ready) return;
+    const checkpoint = () => {
+      writes.current = writes.current
+        .catch(() => {})
+        .then(() => local.checkpointNote(active));
+      void writes.current.catch((error) =>
+        setError(`Could not save note version: ${String(error)}`),
+      );
+    };
+    window.addEventListener("pagehide", checkpoint);
+    return () => {
+      window.removeEventListener("pagehide", checkpoint);
+      checkpoint();
+    };
+  }, [active, ready]);
   const reload = useCallback(async () => {
     try {
       const pendingWrites = writes.current;
@@ -354,6 +376,14 @@ export default function Workspace() {
         .includes(search.toLowerCase()),
   );
   function edit(row: RecordRow, data: Data, deleted = false) {
+    if (
+      deleted &&
+      row.kind === "notes" &&
+      (latest.current.get(row.id) || row.data).locked
+    ) {
+      setError("Unlock this note before deleting it");
+      return;
+    }
     latest.current.set(row.id, data);
     if (draftId.current === row.id) {
       if (deleted) {
@@ -448,7 +478,7 @@ export default function Workspace() {
   function deleteNote(row: RecordRow) {
     setConfirmation({
       title: "Delete note?",
-      message: `“${noteTitle(row.data)}” and all its summaries will be deleted.`,
+      message: `“${noteTitle(row.data)}” will move to Trash. You can restore it later.`,
       label: "Delete",
       action: () => {
         edit(row, latest.current.get(row.id) || row.data, true);
@@ -699,6 +729,95 @@ export default function Workspace() {
           </div>
         )}
       </div>
+      {trashOpen && (
+        <Modal title="Trash" close={() => setTrashOpen(false)}>
+          <p>Deleted notes stay here until you restore them.</p>
+          {rows.filter(
+            (r) => r.kind === "notes" && r.deleted && r.data.document,
+          ).length === 0 && <p>No recoverable notes in Trash.</p>}
+          {rows
+            .filter((r) => r.kind === "notes" && r.deleted && r.data.document)
+            .map((r) => (
+              <div key={r.id}>
+                <strong>{noteTitle(r.data)}</strong>
+                <button
+                  onClick={() =>
+                    void run(async () => {
+                      const folderId = folders.some(
+                        (f) => f.id === r.data.folderId,
+                      )
+                        ? r.data.folderId
+                        : null;
+                      await local.save(
+                        "notes",
+                        r.id,
+                        { ...r.data, folderId },
+                        false,
+                        r.revision,
+                      );
+                      setTrashOpen(false);
+                      setTab("original");
+                      setActive(r.id);
+                    })
+                  }
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+        </Modal>
+      )}
+      {historyOpen && note && (
+        <Modal title="Edit history" close={() => setHistoryOpen(false)}>
+          <p>Versions are saved when you leave a changed note.</p>
+          {!rows.some(
+            (r) => r.kind === "note_versions" && r.data.noteId === note.id,
+          ) && <p>No saved edits yet.</p>}
+          {rows
+            .filter(
+              (r) => r.kind === "note_versions" && r.data.noteId === note.id,
+            )
+            .sort((a, b) =>
+              String(b.data.createdAt).localeCompare(String(a.data.createdAt)),
+            )
+            .map((version) => (
+              <details
+                key={version.id}
+                data-version-id={version.id}
+                onToggle={(event) => {
+                  if (event.currentTarget.open) setPreviewVersion(version.id);
+                }}
+              >
+                <summary>
+                  {new Date(String(version.data.createdAt)).toLocaleString()} ·{" "}
+                  {version.data.title || "Untitled"}
+                </summary>
+                {previewVersion === version.id && (
+                  <Editor
+                    key={version.id}
+                    document={version.data.document || []}
+                    readOnly
+                    onChange={() => {}}
+                    onError={setError}
+                  />
+                )}
+                <button
+                  onClick={() => {
+                    edit(note, {
+                      ...(latest.current.get(note.id) || note.data),
+                      title: version.data.title,
+                      document: version.data.document,
+                    });
+                    setHistoryOpen(false);
+                    setTab("original");
+                  }}
+                >
+                  Restore this version
+                </button>
+              </details>
+            ))}
+        </Modal>
+      )}
       <Modal
         open={menuOpen}
         title="AJ Notes"
@@ -792,6 +911,14 @@ export default function Workspace() {
             ))}
           </div>
           <hr />
+          <button
+            onClick={() => {
+              setMenuOpen(false);
+              setTrashOpen(true);
+            }}
+          >
+            <TrashIcon /> Trash
+          </button>
           <button onClick={() => navigate("/settings")}>
             <ActionIcon name="settings" /> Settings
           </button>
@@ -1043,25 +1170,93 @@ export default function Workspace() {
                     </Popover.Dropdown>
                   </Popover>
                 </MantineProvider>
-                <button
-                  aria-label={busy ? "Summarizing" : "Summarize"}
-                  title="Summarize"
-                  disabled={busy || draftId.current === note.id}
-                  onClick={() => void summarize()}
-                >
-                  <span aria-hidden="true">✧</span>
-                  <span className="summarize-label">
-                    {busy ? "Summarizing…" : "Summarize"}
+                {note.data.locked && (
+                  <span
+                    title="Protected from deletion"
+                    aria-label="Note locked"
+                  >
+                    🔒
                   </span>
-                </button>
-                <button
-                  className="danger"
-                  aria-label="Delete note"
-                  title="Delete note"
-                  onClick={() => deleteNote(note)}
-                >
-                  <TrashIcon />
-                </button>
+                )}
+                <MantineProvider>
+                  <Popover
+                    opened={noteMenu}
+                    onChange={setNoteMenu}
+                    position="bottom-end"
+                    floatingStrategy="fixed"
+                    trapFocus
+                  >
+                    <Popover.Target>
+                      <button
+                        aria-label="Note actions"
+                        title="Note actions"
+                        aria-expanded={noteMenu}
+                        onClick={() => setNoteMenu(!noteMenu)}
+                      >
+                        ⋯
+                      </button>
+                    </Popover.Target>
+                    <Popover.Dropdown className="editor-folder-popup">
+                      <div role="group" aria-label="Note actions">
+                        <button
+                          onClick={() => {
+                            setTab(tab === "original" ? "summary" : "original");
+                            setHistory(null);
+                            setNoteMenu(false);
+                          }}
+                        >
+                          {tab === "original"
+                            ? "View summary"
+                            : "View original"}
+                        </button>
+                        <button
+                          disabled={busy || draftId.current === note.id}
+                          onClick={() => {
+                            setNoteMenu(false);
+                            void summarize();
+                          }}
+                        >
+                          {busy ? "Summarizing…" : "Summarize"}
+                        </button>
+                        <button
+                          onClick={() => {
+                            setNoteMenu(false);
+                            void run(async () => {
+                              setHistoryOpen(true);
+                            });
+                          }}
+                        >
+                          Edit history
+                        </button>
+                        <button
+                          onClick={() => {
+                            const data =
+                              latest.current.get(note.id) || note.data;
+                            edit(note, { ...data, locked: !data.locked });
+                            setNoteMenu(false);
+                          }}
+                        >
+                          {note.data.locked ? "Unlock note" : "Lock note"}
+                        </button>
+                        <button
+                          className="danger"
+                          disabled={Boolean(note.data.locked)}
+                          title={
+                            note.data.locked
+                              ? "Unlock this note before deleting it"
+                              : "Move to Trash"
+                          }
+                          onClick={() => {
+                            setNoteMenu(false);
+                            deleteNote(note);
+                          }}
+                        >
+                          <TrashIcon /> Delete note
+                        </button>
+                      </div>
+                    </Popover.Dropdown>
+                  </Popover>
+                </MantineProvider>
               </div>
             </header>
             {!!note.data.conflictVersions?.length && (
@@ -1123,25 +1318,6 @@ export default function Workspace() {
                 </button>
               </div>
             )}
-            <div className="tabs" role="tablist" aria-label="Note versions">
-              <button
-                role="tab"
-                aria-selected={tab === "original"}
-                onClick={() => setTab("original")}
-              >
-                Original
-              </button>
-              <button
-                role="tab"
-                aria-selected={tab === "summary"}
-                onClick={() => {
-                  setTab("summary");
-                  setHistory(null);
-                }}
-              >
-                Summary
-              </button>
-            </div>
             {tab === "original" ? (
               <Editor
                 key={`original:${note.id}`}

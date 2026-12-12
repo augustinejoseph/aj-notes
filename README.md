@@ -84,3 +84,9 @@ Run `node scripts/loans-browser-check.cjs` against the production preview with t
 See [agent-artifacts/README.md](agent-artifacts/README.md) for detailed Notes, Expenses and Loans behavior, the implemented design system (fonts, sizes, colors, spacing and components), and a sample-data inventory.
 
 Run `npm run db:seed:loans` with Node 24+ to add seven clearly labeled fictional loans and full histories to the configured local `aj_notes_local` account. The command preserves existing rows, writes normal sync changes, and is safe to rerun without duplicates. It refuses remote hosts and other database names. See [the sample-loan guide](agent-artifacts/sample-loans.md) for coverage, snapshot dates and expected totals.
+
+## Note protection and recovery
+
+Use the three-dot menu beside the editor folder button for Lock/Unlock, Delete, Edit history and summary actions. Locking prevents deletion and leaves editing enabled. Unlock every note before deleting its folder. Delete moves notes to Trash in the navigation drawer; Restore brings back their content and summaries. Edit history previews and restores saved text, blocks and table rows from previous writing sessions. History starts with this update; previously erased content cannot be recovered.
+
+Run `npm run db:migrate` before starting this version to apply `0003_note_versions.sql`. Versions are created when leaving a changed note, including navigating back or closing the tab, and sync separately with no automatic expiry. Typing and autosync do not create versions. Interrupted tab-close checkpoints finish on reopening. Run `node scripts/recovery-browser-check.cjs` against the production preview with the same Playwright environment as the other browser checks.

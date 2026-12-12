@@ -28,6 +28,7 @@ export const users = pgTable("users", {
 });
 export const folders = pgTable("folders", fields());
 export const notes = pgTable("notes", fields());
+export const noteVersions = pgTable("note_versions", fields());
 export const summaries = pgTable("summaries", fields());
 export const settings = pgTable("settings", fields());
 export const people = pgTable("people", fields());

@@ -17,9 +17,11 @@ import {
   type Data,
   SETTINGS_ID,
   defaults,
+  noteContentChanged,
+  noteVersion,
 } from "./model";
 type LocalImage = { id: string; blob: Blob; uploaded: boolean };
-type QueueItem = Mutation & { order: number };
+type QueueItem = Mutation & { order: number; beforeDelete?: Mutation };
 let owner: string | null = null,
   connection: Promise<IDBPDatabase> | null = null;
 let stopped = false;
@@ -52,7 +54,10 @@ export async function initialize(id: string) {
       db.createObjectStore("meta");
     },
   });
-  await connection;
+  const db = await connection;
+  for (const key of await db.getAllKeys("meta"))
+    if (typeof key === "string" && key.startsWith("version-dirty:"))
+      await checkpointNote(key.slice("version-dirty:".length));
 }
 async function database() {
   if (!connection || stopped) throw new Error("Sign in to access notes");
@@ -79,11 +84,21 @@ export async function save(
   return exclusive(async () => {
     const db = await database(),
       key = `${kind}:${id}`;
-    const tx = db.transaction(["records", "outbox"], "readwrite");
+    const tx = db.transaction(["records", "outbox", "meta"], "readwrite");
     const current = (await tx.objectStore("records").get(key)) as
       RecordRow | undefined;
     const old = (await tx.objectStore("outbox").get(key)) as
       QueueItem | undefined;
+    if (kind === "notes" && deleted && current?.data.locked) {
+      await tx.done;
+      throw new Error("Unlock this note before deleting it");
+    }
+    if (
+      kind === "notes" &&
+      !deleted &&
+      (!current || noteContentChanged(current.data, data))
+    )
+      await tx.objectStore("meta").put(true, `version-dirty:${id}`);
     await tx.objectStore("records").put({
       key,
       id,
@@ -102,10 +117,48 @@ export async function save(
       deleted,
       data,
       order: old?.order ?? Date.now(),
+      beforeDelete:
+        deleted &&
+        kind === "notes" &&
+        old &&
+        !old.deleted &&
+        old.data.locked === false
+          ? old
+          : old?.beforeDelete,
     });
     await tx.done;
     notify();
   });
+}
+// A durable dirty marker lets an interrupted tab close finish its checkpoint on reopening.
+export async function checkpointNote(id: string) {
+  await exclusive(async () => {
+    const db = await database();
+    const tx = db.transaction(["records", "outbox", "meta"], "readwrite");
+    const dirtyKey = `version-dirty:${id}`;
+    if (await tx.objectStore("meta").get(dirtyKey)) {
+      const note = (await tx.objectStore("records").get(`notes:${id}`)) as
+        RecordRow | undefined;
+      if (note && !note.deleted) {
+        const version = noteVersion(note);
+        const key = `note_versions:${version.id}`;
+        await tx.objectStore("records").put({ ...version, key });
+        await tx.objectStore("outbox").put({
+          key,
+          id: crypto.randomUUID(),
+          kind: version.kind,
+          entityId: version.id,
+          baseRevision: 0,
+          data: version.data,
+          deleted: false,
+          order: Date.now(),
+        });
+      }
+      await tx.objectStore("meta").delete(dirtyKey);
+    }
+    await tx.done;
+  });
+  notify();
 }
 // Financial records are append-only; commit related records and their outbox together.
 export async function saveFinancial(
@@ -254,7 +307,10 @@ export async function removeFolder(id: string, deleteNotes: boolean) {
     const children = rows.filter(
       (r) => r.kind === "notes" && !r.deleted && r.data.folderId === id,
     );
-    const childIds = new Set(children.map((r) => r.id));
+    if (children.some((row) => row.data.locked)) {
+      await tx.done;
+      throw new Error("Unlock all notes in this folder before deleting it");
+    }
     for (const row of [folder, ...children]) {
       const deleted = row.kind === "folders" || deleteNotes;
       const data =
@@ -279,17 +335,17 @@ export async function removeFolder(id: string, deleteNotes: boolean) {
           data,
           deleted,
           order: old?.order ?? Date.now(),
+          beforeDelete:
+            deleted &&
+            row.kind === "notes" &&
+            old &&
+            !old.deleted &&
+            old.data.locked === false
+              ? old
+              : old?.beforeDelete,
         });
       }
     }
-    if (deleteNotes)
-      for (const summary of rows.filter(
-        (r) => r.kind === "summaries" && childIds.has(String(r.data.noteId)),
-      )) {
-        const key = `summaries:${summary.id}`;
-        await store.put({ ...summary, key, deleted: true });
-        await tx.objectStore("outbox").delete(key);
-      }
     await tx.done;
   });
   notify();
@@ -380,12 +436,50 @@ export async function sync(progress: (message: string) => void) {
     // Create destination folders first, upload moves before deleting source
     // folders, and send individual tombstones after the folder transaction.
     const priority = (m: QueueItem) =>
-      m.kind === "folders" ? (m.deleted ? 2 : 0) : m.deleted ? 3 : 1;
+      m.kind === "note_versions"
+        ? 4
+        : m.kind === "folders"
+          ? m.deleted
+            ? 2
+            : 0
+          : m.deleted
+            ? 3
+            : 1;
     const queue = await exclusive(async () =>
       ((await db.getAll("outbox")) as QueueItem[]).sort(
         (a, b) => priority(a) - priority(b) || a.order - b.order,
       ),
     );
+    // Preserve an explicit queued unlock when a following delete replaces it.
+    // Flush these before folder deletion too, since the folder checks all children.
+    for (const m of queue) {
+      if (!m.beforeDelete) continue;
+      const result = await (
+        await api("sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...m.beforeDelete,
+            data: { ...m.beforeDelete.data, conflictVersions: undefined },
+          }),
+        })
+      ).json();
+      const unlocked = (result.rows as RecordRow[]).find(
+        (r) => r.kind === "notes" && r.id === m.entityId,
+      );
+      if (!unlocked || unlocked.data.locked)
+        throw new Error(
+          "The note was locked on another device. Sync and unlock it again before deleting.",
+        );
+      m.baseRevision = unlocked.revision;
+      m.beforeDelete = undefined;
+      await exclusive(async () => {
+        const tx = db.transaction("outbox", "readwrite");
+        const pending = await tx.store.get(`notes:${m.entityId}`);
+        if (pending?.id === m.id) await tx.store.put(m);
+        await tx.done;
+      });
+    }
     for (const m of queue) {
       const references = new Set(
         [

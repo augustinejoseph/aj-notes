@@ -4,6 +4,7 @@ import { personSchema, expenseSchema, eventSchema } from "./expenses";
 export const kinds = [
   "folders",
   "notes",
+  "note_versions",
   "summaries",
   "settings",
   "people",
@@ -22,6 +23,7 @@ export type Block = {
   children?: Block[];
 };
 export type Data = {
+  locked?: boolean;
   title?: string;
   folderId?: string | null;
   document?: Block[];
@@ -152,6 +154,26 @@ export const mutationSchema = z
         });
       return;
     }
+    if (
+      m.kind === "notes" &&
+      m.data.locked !== undefined &&
+      typeof m.data.locked !== "boolean"
+    )
+      c.addIssue({ code: "custom", message: "Invalid note lock" });
+    if (m.kind === "note_versions") {
+      if (
+        m.deleted ||
+        m.baseRevision !== 0 ||
+        !z.uuid().safeParse(m.data.noteId).success ||
+        typeof m.data.createdAt !== "string" ||
+        !Number.isFinite(Date.parse(m.data.createdAt)) ||
+        typeof m.data.title !== "string" ||
+        m.data.title.length > 500 ||
+        !validateDocument(m.data.document)
+      )
+        c.addIssue({ code: "custom", message: "Invalid saved note version" });
+      return;
+    }
     if (m.deleted) return;
     if (
       ["notes", "summaries"].includes(m.kind) &&
@@ -238,11 +260,33 @@ export function noteTitle(data: Data): string {
     "Untitled"
   );
 }
+export function noteContentChanged(current: Data, next: Data): boolean {
+  return (
+    current.title !== next.title ||
+    !sameDocument(current.document, next.document)
+  );
+}
+export function noteVersion(note: RecordRow): RecordRow {
+  return {
+    id: crypto.randomUUID(),
+    kind: "note_versions",
+    revision: 0,
+    deleted: false,
+    data: {
+      noteId: note.id,
+      createdAt: new Date().toISOString(),
+      title: note.data.title || "",
+      document: note.data.document || [],
+    },
+  };
+}
 export function applyMutation(
   existing: RecordRow | undefined,
   m: Mutation,
   newId: () => string,
 ): { row: RecordRow; conflict: boolean } {
+  if (m.kind === "notes" && m.deleted && existing?.data.locked)
+    throw new Error("Unlock this note before deleting it");
   const conflict = (existing?.revision || 0) !== m.baseRevision;
   // Live notes retain their identity across devices. Keep displaced content on
   // the note itself so a stale upload cannot silently discard another edit.
@@ -258,6 +302,9 @@ export function applyMutation(
         revision: existing.revision + 1,
         data: {
           ...m.data,
+          locked: conflict
+            ? Boolean(existing.data.locked || m.data.locked)
+            : Boolean(m.data.locked),
           restoreConflictRevision: undefined,
           conflictVersions:
             (conflict ||
@@ -327,7 +374,11 @@ export function applyMutation(
       kind: m.kind,
       revision: (existing?.revision || 0) + 1,
       deleted: m.deleted,
-      data: m.deleted ? {} : m.data,
+      data: m.deleted
+        ? m.kind === "notes"
+          ? existing?.data || m.data
+          : {}
+        : m.data,
     },
     conflict: false,
   };

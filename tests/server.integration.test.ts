@@ -141,6 +141,140 @@ describe.skipIf(!url)("PostgreSQL sync and summary integration", () => {
       await sql()`SELECT count(*)::int AS count FROM changes WHERE owner=${owner}`;
     expect(count).toBe(1);
   });
+  it("soft deletes and restores content, summaries and history", async () => {
+    const created = (await mutate(owner, note())).rows[0];
+    const changed = (
+      await mutate(
+        owner,
+        note({
+          baseRevision: created.revision,
+          data: { ...created.data, document: [] },
+        }),
+      )
+    ).rows[0];
+    expect(
+      await sql()`SELECT * FROM note_versions WHERE owner=${owner}`,
+    ).toHaveLength(0);
+    await mutate(owner, {
+      id: randomUUID(),
+      kind: "note_versions",
+      entityId: randomUUID(),
+      baseRevision: 0,
+      deleted: false,
+      data: {
+        noteId,
+        title: created.data.title,
+        document: created.data.document,
+        createdAt: new Date().toISOString(),
+      },
+    });
+    const versions =
+      await sql()`SELECT * FROM note_versions WHERE owner=${owner}`;
+    expect(versions).toHaveLength(1);
+    expect(versions[0].data.document).toEqual(created.data.document);
+    const trashed = (
+      await mutate(
+        owner,
+        note({ baseRevision: changed.revision, deleted: true, data: {} }),
+      )
+    ).rows[0];
+    expect(trashed.data).toEqual(changed.data);
+    const restored = (
+      await mutate(
+        owner,
+        note({ baseRevision: trashed.revision, data: trashed.data }),
+      )
+    ).rows[0];
+    expect(restored.id).toBe(noteId);
+    expect(restored.deleted).toBe(false);
+    expect(
+      await sql()`SELECT * FROM note_versions WHERE owner=${owner}`,
+    ).toHaveLength(1);
+  });
+  it("blocks direct and folder deletion until every child is unlocked", async () => {
+    const folderId = randomUUID();
+    await mutate(owner, {
+      id: randomUUID(),
+      kind: "folders",
+      entityId: folderId,
+      baseRevision: 0,
+      deleted: false,
+      data: { title: "Protected" },
+    });
+    const locked = (
+      await mutate(
+        owner,
+        note({ data: { ...note().data, folderId, locked: true } }),
+      )
+    ).rows[0];
+    await expect(
+      mutate(
+        owner,
+        note({
+          baseRevision: locked.revision,
+          deleted: true,
+          data: { locked: false },
+        }),
+      ),
+    ).rejects.toThrow(/Unlock/);
+    const remove = {
+      id: randomUUID(),
+      kind: "folders" as const,
+      entityId: folderId,
+      baseRevision: 1,
+      deleted: true,
+      data: { deleteNotes: true },
+    };
+    await expect(mutate(owner, remove)).rejects.toThrow(/Unlock all/);
+    await expect(
+      mutate(owner, {
+        ...remove,
+        id: randomUUID(),
+        data: { deleteNotes: false },
+      }),
+    ).rejects.toThrow(/Unlock all/);
+    await mutate(
+      owner,
+      note({
+        baseRevision: locked.revision,
+        data: { ...locked.data, locked: false },
+      }),
+    );
+    const removed = await mutate(owner, remove);
+    expect(removed.rows.find((r) => r.id === noteId)?.data.document).toEqual(
+      locked.data.document,
+    );
+    expect(removed.rows.find((r) => r.id === noteId)?.deleted).toBe(true);
+  });
+  it("keeps saved versions immutable, owned and retry safe", async () => {
+    await mutate(owner, note());
+    const save: Mutation = {
+      id: randomUUID(),
+      kind: "note_versions",
+      entityId: randomUUID(),
+      baseRevision: 0,
+      deleted: false,
+      data: {
+        noteId,
+        title: "Previous text",
+        document: [],
+        createdAt: new Date().toISOString(),
+      },
+    };
+    const first = await mutate(owner, save);
+    expect(await mutate(owner, save)).toEqual(first);
+    await expect(
+      mutate(owner, { ...save, id: randomUUID(), baseRevision: 1 }),
+    ).rejects.toThrow(/cannot be changed/);
+    await expect(
+      mutate(owner, {
+        ...save,
+        id: randomUUID(),
+        entityId: randomUUID(),
+        data: { ...save.data, noteId: randomUUID() },
+      }),
+    ).rejects.toThrow(/unavailable/);
+  });
   it("syncs a note created and deleted entirely offline as a tombstone", async () => {
     const result = await mutate(owner, note({ deleted: true, data: {} }));
     expect(result.rows[0].deleted).toBe(true);
@@ -348,7 +482,7 @@ describe.skipIf(!url)("PostgreSQL sync and summary integration", () => {
       expect(outside.deleted).toBe(false);
       const [summary] =
         await sql()`SELECT * FROM summaries WHERE id=${summaryId}`;
-      expect(summary.deleted).toBe(deleteNotes);
+      expect(summary.deleted).toBe(false); // Summaries remain attached for Trash restoration.
       const changes = await pullChanges(owner, 0);
       expect(
         changes.changes.some(
